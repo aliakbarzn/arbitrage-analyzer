@@ -765,3 +765,221 @@
 2026-11-26 14:49:34,330 INFO rows=467 skipped_down=4
 2026-11-26 14:50:04,391 INFO rows=526 skipped_down=4
 2026-11-26 14:50:27,559 INFO stopped
+2026-11-26 16:37:13,827 INFO writing C:\Users\west laptop\Desktop\arbitrage\data\trxusdt_books.csv
+2026-11-26 16:37:13,828 INFO nobitex connecting
+2026-11-26 16:37:13,904 INFO wallex connecting
+2026-11-26 16:37:15,407 INFO wallex connected
+2026-11-26 16:37:15,468 INFO nobitex connected
+2026-11-26 16:37:15,719 WARNING wallex REST seed failed: Remote end closed connection without response
+2026-11-26 16:37:15,976 INFO nobitex book seeded from REST
+2026-11-26 16:37:17,023 INFO nobitex first push type=dict
+2026-11-26 16:37:17,799 INFO wallex first push channel=orderbook:TRXUSDT@buyDepth type=dict
+2026-11-26 16:37:43,915 INFO rows=51 skipped_down=8
+2026-11-26 16:38:14,360 INFO rows=111 skipped_down=8
+2026-11-26 16:38:44,375 INFO rows=170 skipped_down=8
+2026-11-26 16:39:14,038 INFO rows=228 skipped_down=8
+2026-11-26 16:39:44,298 INFO rows=287 skipped_down=8
+2026-11-26 16:40:14,055 INFO rows=345 skipped_down=8
+2026-11-26 16:40:44,087 INFO rows=404 skipped_down=8
+2026-11-26 16:41:14,142 INFO rows=463 skipped_down=8
+2026-11-26 16:41:44,243 INFO rows=522 skipped_down=8
+2026-11-26 16:42:14,405 INFO rows=581 skipped_down=8
+2026-11-26 16:42:44,018 INFO rows=639 skipped_down=8
+2026-11-26 16:43:14,137 INFO rows=698 skipped_down=8
+2026-11-26 16:43:44,320 INFO rows=757 skipped_down=8
+2026-11-26 16:44:14,398 INFO rows=816 skipped_down=8
+2026-11-26 16:44:44,107 INFO rows=874 skipped_down=8
+2026-11-26 16:45:14,227 INFO rows=933 skipped_down=8
+2026-11-26 16:45:44,308 INFO rows=992 skipped_down=8
+2026-11-26 16:46:13,954 INFO rows=1050 skipped_down=8
+2026-11-26 16:46:44,061 INFO rows=1109 skipped_down=8
+2026-11-26 16:47:14,273 INFO rows=1168 skipped_down=8
+2026-11-26 16:47:44,288 INFO rows=1227 skipped_down=8
+2026-11-26 16:48:13,906 INFO rows=1285 skipped_down=8
+2026-11-26 16:48:44,002 INFO rows=1344 skipped_down=8
+2026-11-26 16:49:14,023 INFO rows=1403 skipped_down=8
+2026-11-26 16:49:44,092 INFO rows=1462 skipped_down=8
+2026-11-26 16:50:14,277 INFO rows=1521 skipped_down=8
+2026-11-26 16:50:43,928 INFO rows=1579 skipped_down=8
+2026-11-26 16:51:14,033 INFO rows=1638 skipped_down=8
+2026-11-26 16:51:44,050 INFO rows=1697 skipped_down=8
+2026-11-26 16:52:14,193 INFO rows=1756 skipped_down=8
+2026-11-26 16:52:44,226 INFO rows=1815 skipped_down=8
+2026-11-26 16:53:14,291 INFO rows=1874 skipped_down=8
+2026-11-26 16:53:44,396 INFO rows=1933 skipped_down=8
+2026-11-26 16:54:14,422 INFO rows=1992 skipped_down=8
+2026-11-26 16:54:43,948 INFO rows=2050 skipped_down=8
+2026-11-26 16:55:14,052 INFO rows=2109 skipped_down=8
+2026-11-26 16:55:44,180 INFO rows=2168 skipped_down=8
+2026-11-26 16:56:14,323 INFO rows=2227 skipped_down=8
+2026-11-26 16:56:44,314 INFO rows=2286 skipped_down=8
+2026-11-26 16:57:14,389 INFO rows=2345 skipped_down=8
+2026-11-26 16:57:43,947 INFO rows=2403 skipped_down=8
+2026-11-26 16:58:13,922 INFO rows=2462 skipped_down=8
+2026-11-26 16:58:43,998 INFO rows=2521 skipped_down=8
+2026-11-26 16:59:14,105 INFO rows=2580 skipped_down=8
+2026-11-26 16:59:44,302 INFO rows=2639 skipped_down=8
+2026-11-26 17:00:14,401 INFO rows=2698 skipped_down=8
+2026-11-26 17:00:44,086 INFO rows=2756 skipped_down=8
+2026-11-26 17:01:14,120 INFO rows=2815 skipped_down=8
+2026-11-26 17:01:44,192 INFO rows=2874 skipped_down=8
+2026-11-26 17:02:14,223 INFO rows=2933 skipped_down=8
+2026-11-26 17:02:44,293 INFO rows=2992 skipped_down=8
+2026-11-26 17:03:14,018 INFO rows=3050 skipped_down=8
+2026-11-26 17:03:44,016 INFO rows=3109 skipped_down=8
+2026-11-26 17:04:14,060 INFO rows=3168 skipped_down=8
+2026-11-26 17:04:44,273 INFO rows=3227 skipped_down=8
+2026-11-26 17:05:14,341 INFO rows=3286 skipped_down=8
+2026-11-26 17:05:44,317 INFO rows=3345 skipped_down=8
+2026-11-26 17:06:14,292 INFO rows=3404 skipped_down=8
+2026-11-26 17:06:44,330 INFO rows=3463 skipped_down=8
+2026-11-26 17:07:14,384 INFO rows=3522 skipped_down=8
+2026-11-26 17:07:43,964 INFO rows=3580 skipped_down=8
+2026-11-26 17:08:14,084 INFO rows=3639 skipped_down=8
+2026-11-26 17:08:44,148 INFO rows=3698 skipped_down=8
+2026-11-26 17:09:14,308 INFO rows=3757 skipped_down=8
+2026-11-26 17:09:44,226 INFO rows=3815 skipped_down=8
+2026-11-26 17:10:14,346 INFO rows=3874 skipped_down=8
+2026-11-26 17:10:44,060 INFO rows=3932 skipped_down=8
+2026-11-26 17:11:14,291 INFO rows=3991 skipped_down=8
+2026-11-26 17:11:44,370 INFO rows=4049 skipped_down=8
+2026-11-26 17:12:14,179 INFO rows=4107 skipped_down=8
+2026-11-26 17:12:44,413 INFO rows=4164 skipped_down=8
+2026-11-26 17:12:55,042 WARNING nobitex disconnected: no close frame received or sent
+2026-11-26 17:12:56,084 INFO nobitex connecting
+2026-11-26 17:12:56,285 WARNING wallex disconnected: no close frame received or sent
+2026-11-26 17:12:57,297 INFO wallex connecting
+2026-11-26 17:12:58,037 INFO nobitex connected
+2026-11-26 17:12:58,445 INFO wallex connected
+2026-11-26 17:12:58,857 INFO nobitex book seeded from REST
+2026-11-26 17:12:59,055 INFO wallex book seeded from REST
+2026-11-26 17:13:14,384 INFO rows=4214 skipped_down=16
+2026-11-26 17:13:43,991 INFO rows=4271 skipped_down=16
+2026-11-26 17:14:13,922 INFO rows=4329 skipped_down=16
+2026-11-26 17:14:44,089 INFO rows=4388 skipped_down=16
+2026-11-26 17:15:14,186 INFO rows=4447 skipped_down=16
+2026-11-26 17:15:44,288 INFO rows=4506 skipped_down=16
+2026-11-26 17:16:14,265 INFO rows=4565 skipped_down=16
+2026-11-26 17:16:44,216 INFO rows=4624 skipped_down=16
+2026-11-26 17:17:13,963 INFO rows=4682 skipped_down=16
+2026-11-26 17:17:44,292 INFO rows=4741 skipped_down=16
+2026-11-26 17:18:14,036 INFO rows=4799 skipped_down=16
+2026-11-26 17:18:44,263 INFO rows=4858 skipped_down=16
+2026-11-26 17:19:14,002 INFO rows=4916 skipped_down=16
+2026-11-26 17:19:44,203 INFO rows=4974 skipped_down=16
+2026-11-26 17:20:14,403 INFO rows=5032 skipped_down=16
+2026-11-26 17:20:44,062 INFO rows=5090 skipped_down=16
+2026-11-26 17:21:14,306 INFO rows=5149 skipped_down=16
+2026-11-26 17:21:43,942 INFO rows=5207 skipped_down=16
+2026-11-26 17:22:14,239 INFO rows=5266 skipped_down=16
+2026-11-26 17:22:44,147 INFO rows=5324 skipped_down=16
+2026-11-26 17:23:14,049 INFO rows=5382 skipped_down=16
+2026-11-26 17:23:44,170 INFO rows=5440 skipped_down=16
+2026-11-26 17:24:14,327 INFO rows=5499 skipped_down=16
+2026-11-26 17:24:44,032 INFO rows=5557 skipped_down=16
+2026-11-26 17:25:14,302 INFO rows=5616 skipped_down=16
+2026-11-26 17:25:43,975 INFO rows=5674 skipped_down=16
+2026-11-26 17:26:14,154 INFO rows=5733 skipped_down=16
+2026-11-26 17:26:44,308 INFO rows=5792 skipped_down=16
+2026-11-26 17:27:14,077 INFO rows=5850 skipped_down=16
+2026-11-26 17:27:43,951 INFO rows=5908 skipped_down=16
+2026-11-26 17:28:14,156 INFO rows=5967 skipped_down=16
+2026-11-26 17:28:43,968 INFO rows=6025 skipped_down=16
+2026-11-26 17:29:14,064 INFO rows=6084 skipped_down=16
+2026-11-26 17:29:44,184 INFO rows=6143 skipped_down=16
+2026-11-26 17:30:14,053 INFO rows=6201 skipped_down=16
+2026-11-26 17:30:44,106 INFO rows=6259 skipped_down=16
+2026-11-26 17:31:13,938 INFO rows=6317 skipped_down=16
+2026-11-26 17:31:44,207 INFO rows=6376 skipped_down=16
+2026-11-26 17:32:14,002 INFO rows=6434 skipped_down=16
+2026-11-26 17:32:44,102 INFO rows=6492 skipped_down=16
+2026-11-26 17:33:14,125 INFO rows=6550 skipped_down=16
+2026-11-26 17:33:44,121 INFO rows=6608 skipped_down=16
+2026-11-26 17:34:14,120 INFO rows=6666 skipped_down=16
+2026-11-26 17:34:44,314 INFO rows=6724 skipped_down=16
+2026-11-26 17:35:14,219 INFO rows=6782 skipped_down=16
+2026-11-26 17:35:44,380 INFO rows=6841 skipped_down=16
+2026-11-26 17:36:14,163 INFO rows=6899 skipped_down=16
+2026-11-26 17:36:44,291 INFO rows=6958 skipped_down=16
+2026-11-26 17:37:13,927 INFO rows=7016 skipped_down=16
+2026-11-26 17:37:44,104 INFO rows=7075 skipped_down=16
+2026-11-26 17:38:14,011 INFO rows=7131 skipped_down=16
+2026-11-26 17:38:21,660 WARNING wallex disconnected: no close frame received or sent
+2026-11-26 17:38:21,856 WARNING nobitex disconnected: no close frame received or sent
+2026-11-26 17:38:22,681 INFO wallex connecting
+2026-11-26 17:38:22,923 INFO nobitex connecting
+2026-11-26 17:38:27,971 INFO wallex connected
+2026-11-26 17:38:28,803 INFO nobitex connected
+2026-11-26 17:38:29,704 INFO wallex book seeded from REST
+2026-11-26 17:38:31,089 INFO nobitex book seeded from REST
+2026-11-26 17:38:44,190 INFO rows=7171 skipped_down=34
+2026-11-26 17:39:14,139 INFO rows=7229 skipped_down=34
+2026-11-26 17:39:44,067 INFO rows=7287 skipped_down=34
+2026-11-26 17:39:52,806 WARNING wallex disconnected: no close frame received or sent
+2026-11-26 17:39:52,972 WARNING nobitex disconnected: no close frame received or sent
+2026-11-26 17:39:53,818 INFO wallex connecting
+2026-11-26 17:39:54,026 INFO nobitex connecting
+2026-11-26 17:39:56,134 INFO nobitex connected
+2026-11-26 17:39:58,728 WARNING nobitex REST seed failed: Remote end closed connection without response
+2026-11-26 17:40:05,152 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 17:40:07,156 INFO wallex connecting
+2026-11-26 17:40:08,842 INFO wallex connected
+2026-11-26 17:40:10,814 INFO wallex book seeded from REST
+2026-11-26 17:40:13,987 INFO rows=7310 skipped_down=69
+2026-11-26 17:40:44,128 INFO rows=7369 skipped_down=69
+2026-11-26 17:41:14,147 INFO rows=7428 skipped_down=69
+2026-11-26 17:41:44,284 INFO rows=7487 skipped_down=69
+2026-11-26 17:42:14,283 INFO rows=7546 skipped_down=69
+2026-11-26 17:42:43,929 INFO rows=7604 skipped_down=69
+2026-11-26 17:43:13,998 INFO rows=7663 skipped_down=69
+2026-11-26 17:43:44,094 INFO rows=7722 skipped_down=69
+2026-11-26 17:44:14,064 INFO rows=7781 skipped_down=69
+2026-11-26 17:44:44,129 INFO rows=7840 skipped_down=69
+2026-11-26 17:45:14,196 INFO rows=7899 skipped_down=69
+2026-11-26 17:45:44,210 INFO rows=7958 skipped_down=69
+2026-11-26 17:46:14,296 INFO rows=8017 skipped_down=69
+2026-11-26 17:46:44,358 INFO rows=8076 skipped_down=69
+2026-11-26 17:47:14,387 INFO rows=8135 skipped_down=69
+2026-11-26 17:47:44,389 INFO rows=8194 skipped_down=69
+2026-11-26 17:48:13,995 INFO rows=8252 skipped_down=69
+2026-11-26 17:48:44,005 INFO rows=8311 skipped_down=69
+2026-11-26 17:49:14,084 INFO rows=8370 skipped_down=69
+2026-11-26 17:49:44,283 INFO rows=8429 skipped_down=69
+2026-11-26 17:50:13,928 INFO rows=8487 skipped_down=69
+2026-11-26 17:50:44,076 INFO rows=8546 skipped_down=69
+2026-11-26 17:51:14,154 INFO rows=8605 skipped_down=69
+2026-11-26 17:51:44,217 INFO rows=8664 skipped_down=69
+2026-11-26 17:52:13,984 INFO rows=8722 skipped_down=69
+2026-11-26 17:52:44,037 INFO rows=8781 skipped_down=69
+2026-11-26 17:53:14,259 INFO rows=8840 skipped_down=69
+2026-11-26 17:53:44,315 INFO rows=8899 skipped_down=69
+2026-11-26 17:54:13,987 INFO rows=8957 skipped_down=69
+2026-11-26 17:54:43,999 INFO rows=9016 skipped_down=69
+2026-11-26 17:55:14,072 INFO rows=9075 skipped_down=69
+2026-11-26 17:55:44,193 INFO rows=9134 skipped_down=69
+2026-11-26 17:56:14,252 INFO rows=9193 skipped_down=69
+2026-11-26 17:56:44,294 INFO rows=9252 skipped_down=69
+2026-11-26 17:56:58,595 WARNING wallex disconnected: no close frame received or sent
+2026-11-26 17:56:58,600 WARNING nobitex disconnected: no close frame received or sent
+2026-11-26 17:56:59,610 INFO wallex connecting
+2026-11-26 17:56:59,614 INFO nobitex connecting
+2026-11-26 17:56:59,964 INFO wallex connected
+2026-11-26 17:56:59,970 INFO nobitex connected
+2026-11-26 17:57:00,155 INFO wallex book seeded from REST
+2026-11-26 17:57:00,202 INFO nobitex book seeded from REST
+2026-11-26 17:57:13,954 INFO rows=9307 skipped_down=72
+2026-11-26 17:57:44,385 INFO rows=9367 skipped_down=72
+2026-11-26 17:58:14,308 INFO rows=9426 skipped_down=72
+2026-11-26 17:58:44,222 INFO rows=9485 skipped_down=72
+2026-11-26 17:59:14,122 INFO rows=9544 skipped_down=72
+2026-11-26 17:59:44,060 INFO rows=9603 skipped_down=72
+2026-11-26 18:00:14,076 INFO rows=9662 skipped_down=72
+2026-11-26 18:00:44,035 INFO rows=9721 skipped_down=72
+2026-11-26 18:01:14,017 INFO rows=9780 skipped_down=72
+2026-11-26 18:01:44,071 INFO rows=9839 skipped_down=72
+2026-11-26 18:02:14,037 INFO rows=9898 skipped_down=72
+2026-11-26 18:02:43,933 INFO rows=9957 skipped_down=72
+2026-11-26 18:03:14,377 INFO rows=10017 skipped_down=72
+2026-11-26 18:03:44,341 INFO rows=10076 skipped_down=72
+2026-11-26 18:04:14,309 INFO rows=10135 skipped_down=72
+2026-11-26 18:04:15,810 INFO stopped
