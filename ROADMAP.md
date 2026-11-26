@@ -123,10 +123,33 @@ Still no orders.
 
 ### Step 4 — Execution design, on paper
 
-- [ ] Inventory model: starting toman and coin on each exchange, and the maximum imbalance before the bot refuses a trade and asks for a rebalance.
-- [ ] One-leg policy: if the buy fills and the sell does not, what happens (hedge with a limit, unwind, or halt). This is the main way these bots lose money.
-- [ ] Hard limits: max order size, max orders per hour, daily loss stop, kill switch.
+- [x] Inventory and order rules. Written below under “Agreed execution rules.”
+- [ ] Maximum imbalance before the bot refuses a trade and asks for a rebalance.
+- [ ] Hard limits still open: max order size, max orders per hour, daily loss stop, kill switch.
 - [ ] Keys: trade permission only. Withdrawal permission stays off. Keys live outside the repo.
+
+## Agreed execution rules
+
+Decided 2026-11-26, before any order code. Capital sits on both exchanges as TRX and USDT. The trade buys the ask on the cheap book and sells the bid on the expensive book. Nothing is withdrawn for the trade itself.
+
+**When to trade.** Trigger only when the net after both taker fees is at least **0.10%**. At Nobitex 0.13% and Wallex 0.20%, that is a raw gap of about **0.43%**: the sell bid is 0.43% above the buy ask. Break-even is about **0.33%**. Also require at least **1 USDT** of profit on the size both books can fill. A smaller percent gap on a large size is a trade. A large percent on a few TRX is dust. Do not raise the percent trigger to avoid dust; the 1 USDT floor does that.
+
+```
+net = sell_bid * (1 - sell_fee) - buy_ask * (1 + buy_fee)
+```
+
+Replace the Wallex fee with `GET /v1/account/fee` before this number is treated as final.
+
+**Orders.** Send a buy limit at the ask you measured and a sell limit at the bid you measured. Do not send a market order, and do not follow the price if the book moves. If both legs have not filled within a second or two, cancel whatever is still open.
+
+**One leg fills, the other does not.** This is the usual way the trade loses money.
+
+1. Query the order. A lost response is not a failed order. If the fill is unknown, stop and look. Do not chase and do not undo.
+2. If the fill is confirmed, finish the missing leg for the filled amount only, at the next price still on that book.
+3. Before sending that order, compare its loss with the loss of undoing the filled leg on the exchange that already filled. Send the cheaper one.
+4. If the other exchange does not answer, undo the filled leg. That is the fallback. Undoing crosses that exchange’s own spread and pays its fee twice, so it is usually the larger loss.
+
+**Still open.** How far the balances may drift before a rebalance, and the daily loss stop. Rebalance is a separate slow transfer, not part of this trade.
 
 ### Step 5 — Read-only account check
 
@@ -161,3 +184,4 @@ Only after step 2 is “go” and step 3 matches the data.
 | Date | Step | Decision |
 | --- | --- | --- |
 | 2026-11-26 | 0 | Plan accepted. Next work is the public-data recorder for TRXUSDT. |
+| 2026-11-26 | 4 | Execution rules agreed: 0.10% net and 1 USDT minimum, limit orders at the measured prices, complete a missed leg unless undoing it is cheaper. |
