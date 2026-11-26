@@ -1,0 +1,8 @@
+2026-11-26 11:47:22,882 INFO writing C:\Users\west laptop\Desktop\arbitrage\data\trxusdt_books.csv
+2026-11-26 11:47:22,894 INFO nobitex connecting
+2026-11-26 11:47:22,962 INFO wallex connecting
+2026-11-26 11:47:23,496 INFO nobitex connected
+2026-11-26 11:47:23,508 INFO wallex connected
+2026-11-26 11:47:23,953 INFO wallex book seeded from REST
+2026-11-26 11:47:24,174 INFO nobitex book seeded from REST
+2026-11-26 11:47:24,547 INFO nobitex first push type=dict

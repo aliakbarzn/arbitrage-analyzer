@@ -1,0 +1,767 @@
+2026-11-26 11:47:22,882 INFO writing C:\Users\west laptop\Desktop\arbitrage\data\trxusdt_books.csv
+2026-11-26 11:47:22,894 INFO nobitex connecting
+2026-11-26 11:47:22,962 INFO wallex connecting
+2026-11-26 11:47:23,496 INFO nobitex connected
+2026-11-26 11:47:23,508 INFO wallex connected
+2026-11-26 11:47:23,953 INFO wallex book seeded from REST
+2026-11-26 11:47:24,174 INFO nobitex book seeded from REST
+2026-11-26 11:47:24,547 INFO nobitex first push type=dict
+2026-11-26 11:52:12,857 INFO writing C:\Users\west laptop\Desktop\arbitrage\data\trxusdt_books.csv
+2026-11-26 11:52:12,858 INFO nobitex connecting
+2026-11-26 11:52:12,930 INFO wallex connecting
+2026-11-26 11:52:13,264 INFO wallex connected
+2026-11-26 11:52:13,283 INFO nobitex connected
+2026-11-26 11:52:13,433 INFO wallex book seeded from REST
+2026-11-26 11:52:13,481 INFO nobitex book seeded from REST
+2026-11-26 11:52:13,763 INFO wallex first push channel=orderbook:TRXUSDT@buyDepth type=dict
+2026-11-26 11:52:14,035 INFO nobitex first push type=dict
+2026-11-26 11:52:43,285 INFO rows=59 skipped_down=1
+2026-11-26 11:52:49,023 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2502)
+2026-11-26 11:52:50,029 INFO wallex connecting
+2026-11-26 11:52:50,507 INFO wallex connected
+2026-11-26 11:52:50,759 INFO wallex book seeded from REST
+2026-11-26 11:52:56,535 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1667)
+2026-11-26 11:52:57,537 INFO wallex connecting
+2026-11-26 11:52:57,861 INFO wallex connected
+2026-11-26 11:52:58,002 INFO wallex book seeded from REST
+2026-11-26 11:53:08,290 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1619)
+2026-11-26 11:53:09,295 INFO wallex connecting
+2026-11-26 11:53:09,589 INFO wallex connected
+2026-11-26 11:53:09,736 INFO wallex book seeded from REST
+2026-11-26 11:53:13,228 INFO rows=110 skipped_down=9
+2026-11-26 11:53:43,227 INFO rows=169 skipped_down=9
+2026-11-26 11:54:02,187 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1408)
+2026-11-26 11:54:03,192 INFO wallex connecting
+2026-11-26 11:54:03,491 INFO wallex connected
+2026-11-26 11:54:03,644 INFO wallex book seeded from REST
+2026-11-26 11:54:13,300 INFO rows=225 skipped_down=12
+2026-11-26 11:54:22,183 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2488)
+2026-11-26 11:54:23,188 INFO wallex connecting
+2026-11-26 11:54:23,467 INFO wallex connected
+2026-11-26 11:54:23,595 INFO wallex book seeded from REST
+2026-11-26 11:54:43,338 INFO rows=281 skipped_down=15
+2026-11-26 11:55:13,420 INFO rows=340 skipped_down=15
+2026-11-26 11:55:37,285 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 11:55:38,287 INFO wallex connecting
+2026-11-26 11:55:38,695 INFO wallex connected
+2026-11-26 11:55:38,987 INFO wallex book seeded from REST
+2026-11-26 11:55:43,397 INFO rows=396 skipped_down=18
+2026-11-26 11:55:51,659 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 11:55:52,661 INFO wallex connecting
+2026-11-26 11:55:53,065 INFO wallex connected
+2026-11-26 11:55:53,336 INFO wallex book seeded from REST
+2026-11-26 11:56:09,414 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1573)
+2026-11-26 11:56:10,428 INFO wallex connecting
+2026-11-26 11:56:10,864 INFO wallex connected
+2026-11-26 11:56:11,190 INFO wallex book seeded from REST
+2026-11-26 11:56:13,384 INFO rows=449 skipped_down=24
+2026-11-26 11:56:43,403 INFO rows=508 skipped_down=24
+2026-11-26 11:57:04,045 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 11:57:05,054 INFO wallex connecting
+2026-11-26 11:57:05,341 INFO wallex connected
+2026-11-26 11:57:05,497 INFO wallex book seeded from REST
+2026-11-26 11:57:13,321 INFO rows=564 skipped_down=27
+2026-11-26 11:57:43,273 INFO rows=623 skipped_down=27
+2026-11-26 11:58:09,617 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1573)
+2026-11-26 11:58:10,624 INFO wallex connecting
+2026-11-26 11:58:11,250 INFO wallex connected
+2026-11-26 11:58:11,727 INFO wallex book seeded from REST
+2026-11-26 11:58:13,278 INFO rows=678 skipped_down=31
+2026-11-26 11:58:43,236 INFO rows=737 skipped_down=31
+2026-11-26 11:58:56,847 WARNING nobitex disconnected: received 3012 (registered) no pong; then sent 3012 (registered) no pong
+2026-11-26 11:58:57,856 INFO nobitex connecting
+2026-11-26 11:59:09,922 WARNING nobitex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 11:59:11,933 INFO nobitex connecting
+2026-11-26 11:59:13,335 INFO rows=763 skipped_down=64
+2026-11-26 11:59:16,225 WARNING wallex disconnected: no close frame received or sent
+2026-11-26 11:59:17,239 INFO wallex connecting
+2026-11-26 11:59:23,985 WARNING nobitex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 11:59:27,988 INFO nobitex connecting
+2026-11-26 11:59:29,280 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 11:59:31,292 INFO wallex connecting
+2026-11-26 11:59:40,349 INFO nobitex connected
+2026-11-26 11:59:40,470 INFO wallex connected
+2026-11-26 11:59:41,221 INFO wallex book seeded from REST
+2026-11-26 11:59:41,314 INFO nobitex book seeded from REST
+2026-11-26 11:59:43,386 INFO rows=768 skipped_down=118
+2026-11-26 11:59:44,386 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1623)
+2026-11-26 11:59:45,401 INFO wallex connecting
+2026-11-26 11:59:47,015 INFO wallex connected
+2026-11-26 11:59:47,482 INFO wallex book seeded from REST
+2026-11-26 11:59:57,989 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1623)
+2026-11-26 11:59:58,994 INFO wallex connecting
+2026-11-26 11:59:59,351 INFO wallex connected
+2026-11-26 11:59:59,628 INFO wallex book seeded from REST
+2026-11-26 12:00:12,982 INFO rows=816 skipped_down=128
+2026-11-26 12:00:18,483 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1623)
+2026-11-26 12:00:19,497 INFO wallex connecting
+2026-11-26 12:00:31,540 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:00:33,542 INFO wallex connecting
+2026-11-26 12:00:42,961 INFO rows=826 skipped_down=177
+2026-11-26 12:00:45,592 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:00:49,595 INFO wallex connecting
+2026-11-26 12:01:01,643 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:01:09,643 INFO wallex connecting
+2026-11-26 12:01:13,375 INFO rows=826 skipped_down=237
+2026-11-26 12:01:21,674 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:01:36,090 WARNING nobitex disconnected: Extra data: line 2 column 1 (char 1088)
+2026-11-26 12:01:37,099 INFO nobitex connecting
+2026-11-26 12:01:37,677 INFO wallex connecting
+2026-11-26 12:01:43,384 INFO rows=826 skipped_down=296
+2026-11-26 12:01:49,156 WARNING nobitex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:01:49,710 WARNING wallex disconnected: [Errno 11001] getaddrinfo failed
+2026-11-26 12:01:51,163 INFO nobitex connecting
+2026-11-26 12:01:55,547 INFO nobitex connected
+2026-11-26 12:01:55,746 INFO nobitex book seeded from REST
+2026-11-26 12:02:13,328 INFO rows=826 skipped_down=355
+2026-11-26 12:02:19,712 INFO wallex connecting
+2026-11-26 12:02:20,009 INFO wallex connected
+2026-11-26 12:02:20,186 INFO wallex book seeded from REST
+2026-11-26 12:02:28,380 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2491)
+2026-11-26 12:02:29,383 INFO wallex connecting
+2026-11-26 12:02:29,670 INFO wallex connected
+2026-11-26 12:02:29,802 INFO wallex book seeded from REST
+2026-11-26 12:02:43,218 INFO rows=869 skipped_down=371
+2026-11-26 12:03:13,215 INFO rows=928 skipped_down=371
+2026-11-26 12:03:43,233 INFO rows=987 skipped_down=371
+2026-11-26 12:03:43,590 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1624)
+2026-11-26 12:03:44,597 INFO wallex connecting
+2026-11-26 12:03:44,907 INFO wallex connected
+2026-11-26 12:03:45,095 INFO wallex book seeded from REST
+2026-11-26 12:04:13,237 INFO rows=1043 skipped_down=374
+2026-11-26 12:04:22,301 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1576)
+2026-11-26 12:04:23,308 INFO wallex connecting
+2026-11-26 12:04:23,583 INFO wallex connected
+2026-11-26 12:04:23,733 INFO wallex book seeded from REST
+2026-11-26 12:04:33,205 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1522)
+2026-11-26 12:04:34,209 INFO wallex connecting
+2026-11-26 12:04:34,557 INFO wallex connected
+2026-11-26 12:04:34,725 INFO wallex book seeded from REST
+2026-11-26 12:04:43,228 INFO rows=1096 skipped_down=380
+2026-11-26 12:05:13,205 INFO rows=1155 skipped_down=380
+2026-11-26 12:05:43,265 INFO rows=1214 skipped_down=380
+2026-11-26 12:06:13,353 INFO rows=1273 skipped_down=380
+2026-11-26 12:06:27,003 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2491)
+2026-11-26 12:06:28,010 INFO wallex connecting
+2026-11-26 12:06:28,540 INFO wallex connected
+2026-11-26 12:06:28,736 INFO wallex book seeded from REST
+2026-11-26 12:06:30,606 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1722)
+2026-11-26 12:06:31,608 INFO wallex connecting
+2026-11-26 12:06:31,948 INFO wallex connected
+2026-11-26 12:06:32,134 INFO wallex book seeded from REST
+2026-11-26 12:06:39,930 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:06:40,940 INFO wallex connecting
+2026-11-26 12:06:41,296 INFO wallex connected
+2026-11-26 12:06:41,465 INFO wallex book seeded from REST
+2026-11-26 12:06:43,326 INFO rows=1322 skipped_down=390
+2026-11-26 12:07:01,166 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1674)
+2026-11-26 12:07:02,173 INFO wallex connecting
+2026-11-26 12:07:02,516 INFO wallex connected
+2026-11-26 12:07:02,766 INFO wallex book seeded from REST
+2026-11-26 12:07:13,318 INFO rows=1378 skipped_down=393
+2026-11-26 12:07:36,576 WARNING nobitex disconnected: Extra data: line 2 column 1 (char 1092)
+2026-11-26 12:07:37,578 INFO nobitex connecting
+2026-11-26 12:07:37,899 INFO nobitex connected
+2026-11-26 12:07:38,084 INFO nobitex book seeded from REST
+2026-11-26 12:07:43,342 INFO rows=1434 skipped_down=396
+2026-11-26 12:08:13,370 INFO rows=1493 skipped_down=396
+2026-11-26 12:08:35,425 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:08:36,428 INFO wallex connecting
+2026-11-26 12:08:36,828 INFO wallex connected
+2026-11-26 12:08:36,994 INFO wallex book seeded from REST
+2026-11-26 12:08:43,412 INFO rows=1549 skipped_down=399
+2026-11-26 12:09:12,972 INFO rows=1607 skipped_down=399
+2026-11-26 12:09:43,034 INFO rows=1666 skipped_down=399
+2026-11-26 12:10:07,585 WARNING nobitex disconnected: Extra data: line 2 column 1 (char 1099)
+2026-11-26 12:10:08,590 INFO nobitex connecting
+2026-11-26 12:10:08,976 INFO nobitex connected
+2026-11-26 12:10:09,160 INFO nobitex book seeded from REST
+2026-11-26 12:10:13,064 INFO rows=1722 skipped_down=402
+2026-11-26 12:10:28,320 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:10:29,328 INFO wallex connecting
+2026-11-26 12:10:29,674 INFO wallex connected
+2026-11-26 12:10:29,848 INFO wallex book seeded from REST
+2026-11-26 12:10:43,048 INFO rows=1779 skipped_down=404
+2026-11-26 12:11:13,065 INFO rows=1838 skipped_down=404
+2026-11-26 12:11:43,072 INFO rows=1897 skipped_down=404
+2026-11-26 12:12:13,038 INFO rows=1956 skipped_down=404
+2026-11-26 12:12:43,280 INFO rows=2015 skipped_down=404
+2026-11-26 12:12:47,252 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1522)
+2026-11-26 12:12:48,256 INFO wallex connecting
+2026-11-26 12:12:48,864 INFO wallex connected
+2026-11-26 12:12:49,080 INFO wallex book seeded from REST
+2026-11-26 12:13:09,734 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1622)
+2026-11-26 12:13:10,736 INFO wallex connecting
+2026-11-26 12:13:11,094 INFO wallex connected
+2026-11-26 12:13:11,341 INFO wallex book seeded from REST
+2026-11-26 12:13:13,382 INFO rows=2066 skipped_down=412
+2026-11-26 12:13:16,466 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1622)
+2026-11-26 12:13:17,472 INFO wallex connecting
+2026-11-26 12:13:17,839 INFO wallex connected
+2026-11-26 12:13:18,016 INFO wallex book seeded from REST
+2026-11-26 12:13:33,431 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:13:34,438 INFO wallex connecting
+2026-11-26 12:13:34,770 INFO wallex connected
+2026-11-26 12:13:34,939 INFO wallex book seeded from REST
+2026-11-26 12:13:41,021 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:13:42,025 INFO wallex connecting
+2026-11-26 12:13:42,354 INFO wallex connected
+2026-11-26 12:13:42,570 INFO wallex book seeded from REST
+2026-11-26 12:13:42,984 INFO rows=2115 skipped_down=421
+2026-11-26 12:13:47,166 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:13:48,172 INFO wallex connecting
+2026-11-26 12:13:48,595 INFO wallex connected
+2026-11-26 12:13:48,790 INFO wallex book seeded from REST
+2026-11-26 12:13:53,635 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2489)
+2026-11-26 12:13:54,643 INFO wallex connecting
+2026-11-26 12:13:54,956 INFO wallex connected
+2026-11-26 12:13:55,168 INFO wallex book seeded from REST
+2026-11-26 12:14:13,065 INFO rows=2168 skipped_down=427
+2026-11-26 12:14:43,168 INFO rows=2227 skipped_down=427
+2026-11-26 12:15:13,274 INFO rows=2286 skipped_down=427
+2026-11-26 12:15:29,735 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2487)
+2026-11-26 12:15:30,737 INFO wallex connecting
+2026-11-26 12:15:31,168 INFO wallex connected
+2026-11-26 12:15:31,328 INFO wallex book seeded from REST
+2026-11-26 12:15:43,401 INFO rows=2342 skipped_down=430
+2026-11-26 12:15:48,030 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2487)
+2026-11-26 12:15:49,034 INFO wallex connecting
+2026-11-26 12:15:49,402 INFO wallex connected
+2026-11-26 12:15:49,609 INFO wallex book seeded from REST
+2026-11-26 12:16:13,441 INFO rows=2398 skipped_down=433
+2026-11-26 12:16:43,103 INFO rows=2456 skipped_down=433
+2026-11-26 12:17:13,268 INFO rows=2515 skipped_down=433
+2026-11-26 12:17:42,953 INFO rows=2573 skipped_down=433
+2026-11-26 12:17:48,661 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1626)
+2026-11-26 12:17:49,667 INFO wallex connecting
+2026-11-26 12:17:50,316 INFO wallex connected
+2026-11-26 12:17:50,748 INFO wallex book seeded from REST
+2026-11-26 12:18:13,065 INFO rows=2628 skipped_down=437
+2026-11-26 12:18:43,219 INFO rows=2687 skipped_down=437
+2026-11-26 12:19:13,425 INFO rows=2746 skipped_down=437
+2026-11-26 12:19:43,044 INFO rows=2804 skipped_down=437
+2026-11-26 12:20:13,267 INFO rows=2863 skipped_down=437
+2026-11-26 12:20:42,964 INFO rows=2921 skipped_down=437
+2026-11-26 12:20:53,556 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1364)
+2026-11-26 12:20:54,566 INFO wallex connecting
+2026-11-26 12:20:54,835 INFO wallex connected
+2026-11-26 12:20:54,982 INFO wallex book seeded from REST
+2026-11-26 12:21:08,440 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:21:09,441 INFO wallex connecting
+2026-11-26 12:21:09,840 INFO wallex connected
+2026-11-26 12:21:10,002 INFO wallex book seeded from REST
+2026-11-26 12:21:13,060 INFO rows=2974 skipped_down=443
+2026-11-26 12:21:43,338 INFO rows=3033 skipped_down=443
+2026-11-26 12:22:13,042 INFO rows=3091 skipped_down=443
+2026-11-26 12:22:21,508 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:22:22,516 INFO wallex connecting
+2026-11-26 12:22:22,817 INFO wallex connected
+2026-11-26 12:22:22,946 INFO wallex book seeded from REST
+2026-11-26 12:22:43,280 INFO rows=3147 skipped_down=446
+2026-11-26 12:23:00,012 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1364)
+2026-11-26 12:23:01,018 INFO wallex connecting
+2026-11-26 12:23:01,289 INFO wallex connected
+2026-11-26 12:23:01,454 INFO wallex book seeded from REST
+2026-11-26 12:23:12,940 INFO rows=3202 skipped_down=449
+2026-11-26 12:23:21,991 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:23:22,997 INFO wallex connecting
+2026-11-26 12:23:23,302 INFO wallex connected
+2026-11-26 12:23:23,426 INFO wallex book seeded from REST
+2026-11-26 12:23:43,178 INFO rows=3258 skipped_down=452
+2026-11-26 12:24:13,446 INFO rows=3317 skipped_down=452
+2026-11-26 12:24:43,154 INFO rows=3375 skipped_down=452
+2026-11-26 12:25:12,956 INFO rows=3433 skipped_down=452
+2026-11-26 12:25:43,168 INFO rows=3492 skipped_down=452
+2026-11-26 12:26:13,389 INFO rows=3551 skipped_down=452
+2026-11-26 12:26:43,153 INFO rows=3609 skipped_down=452
+2026-11-26 12:27:13,429 INFO rows=3668 skipped_down=452
+2026-11-26 12:27:43,231 INFO rows=3726 skipped_down=452
+2026-11-26 12:28:12,956 INFO rows=3784 skipped_down=452
+2026-11-26 12:28:43,226 INFO rows=3843 skipped_down=452
+2026-11-26 12:29:12,956 INFO rows=3901 skipped_down=452
+2026-11-26 12:29:43,100 INFO rows=3960 skipped_down=452
+2026-11-26 12:30:13,250 INFO rows=4019 skipped_down=452
+2026-11-26 12:30:43,031 INFO rows=4077 skipped_down=452
+2026-11-26 12:31:13,269 INFO rows=4136 skipped_down=452
+2026-11-26 12:31:42,950 INFO rows=4194 skipped_down=452
+2026-11-26 12:32:13,116 INFO rows=4253 skipped_down=452
+2026-11-26 12:32:43,385 INFO rows=4312 skipped_down=452
+2026-11-26 12:33:13,065 INFO rows=4370 skipped_down=452
+2026-11-26 12:33:43,259 INFO rows=4429 skipped_down=452
+2026-11-26 12:34:13,034 INFO rows=4487 skipped_down=452
+2026-11-26 12:34:43,243 INFO rows=4546 skipped_down=452
+2026-11-26 12:35:13,000 INFO rows=4604 skipped_down=452
+2026-11-26 12:35:15,490 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1659)
+2026-11-26 12:35:16,491 INFO wallex connecting
+2026-11-26 12:35:16,799 INFO wallex connected
+2026-11-26 12:35:16,935 INFO wallex book seeded from REST
+2026-11-26 12:35:40,633 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:35:41,636 INFO wallex connecting
+2026-11-26 12:35:42,000 INFO wallex connected
+2026-11-26 12:35:42,179 INFO wallex book seeded from REST
+2026-11-26 12:35:43,184 INFO rows=4656 skipped_down=459
+2026-11-26 12:36:13,398 INFO rows=4715 skipped_down=459
+2026-11-26 12:36:43,159 INFO rows=4773 skipped_down=459
+2026-11-26 12:37:13,378 INFO rows=4832 skipped_down=459
+2026-11-26 12:37:43,144 INFO rows=4890 skipped_down=459
+2026-11-26 12:38:13,316 INFO rows=4949 skipped_down=459
+2026-11-26 12:38:43,065 INFO rows=5007 skipped_down=459
+2026-11-26 12:38:55,147 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1556)
+2026-11-26 12:38:56,155 INFO wallex connecting
+2026-11-26 12:38:56,468 INFO wallex connected
+2026-11-26 12:38:56,650 INFO wallex book seeded from REST
+2026-11-26 12:39:13,237 INFO rows=5063 skipped_down=462
+2026-11-26 12:39:42,940 INFO rows=5121 skipped_down=462
+2026-11-26 12:40:13,124 INFO rows=5180 skipped_down=462
+2026-11-26 12:40:43,252 INFO rows=5239 skipped_down=462
+2026-11-26 12:41:12,971 INFO rows=5297 skipped_down=462
+2026-11-26 12:41:43,237 INFO rows=5356 skipped_down=462
+2026-11-26 12:42:03,316 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:42:04,322 INFO wallex connecting
+2026-11-26 12:42:04,617 INFO wallex connected
+2026-11-26 12:42:04,792 INFO wallex book seeded from REST
+2026-11-26 12:42:13,425 INFO rows=5412 skipped_down=465
+2026-11-26 12:42:33,550 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1552)
+2026-11-26 12:42:34,554 INFO wallex connecting
+2026-11-26 12:42:34,820 INFO wallex connected
+2026-11-26 12:42:35,031 INFO wallex book seeded from REST
+2026-11-26 12:42:43,129 INFO rows=5467 skipped_down=468
+2026-11-26 12:43:13,269 INFO rows=5526 skipped_down=468
+2026-11-26 12:43:42,988 INFO rows=5584 skipped_down=468
+2026-11-26 12:44:06,941 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1561)
+2026-11-26 12:44:07,951 INFO wallex connecting
+2026-11-26 12:44:08,262 INFO wallex connected
+2026-11-26 12:44:08,402 INFO wallex book seeded from REST
+2026-11-26 12:44:13,133 INFO rows=5640 skipped_down=471
+2026-11-26 12:44:33,644 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:44:34,652 INFO wallex connecting
+2026-11-26 12:44:34,943 INFO wallex connected
+2026-11-26 12:44:35,079 INFO wallex book seeded from REST
+2026-11-26 12:44:43,285 INFO rows=5697 skipped_down=473
+2026-11-26 12:45:12,968 INFO rows=5755 skipped_down=473
+2026-11-26 12:45:13,282 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1513)
+2026-11-26 12:45:14,296 INFO wallex connecting
+2026-11-26 12:45:14,640 INFO wallex connected
+2026-11-26 12:45:14,841 INFO wallex book seeded from REST
+2026-11-26 12:45:16,251 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1609)
+2026-11-26 12:45:17,259 INFO wallex connecting
+2026-11-26 12:45:17,536 INFO wallex connected
+2026-11-26 12:45:17,816 INFO wallex book seeded from REST
+2026-11-26 12:45:43,175 INFO rows=5808 skipped_down=479
+2026-11-26 12:46:13,409 INFO rows=5867 skipped_down=479
+2026-11-26 12:46:43,128 INFO rows=5925 skipped_down=479
+2026-11-26 12:47:13,377 INFO rows=5984 skipped_down=479
+2026-11-26 12:47:27,601 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:47:28,609 INFO wallex connecting
+2026-11-26 12:47:29,009 INFO wallex connected
+2026-11-26 12:47:29,137 INFO wallex book seeded from REST
+2026-11-26 12:47:43,087 INFO rows=6039 skipped_down=482
+2026-11-26 12:48:01,651 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:48:02,656 INFO wallex connecting
+2026-11-26 12:48:02,974 INFO wallex connected
+2026-11-26 12:48:03,148 INFO wallex book seeded from REST
+2026-11-26 12:48:13,159 INFO rows=6095 skipped_down=485
+2026-11-26 12:48:27,567 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1507)
+2026-11-26 12:48:28,574 INFO wallex connecting
+2026-11-26 12:48:28,964 INFO wallex connected
+2026-11-26 12:48:29,120 INFO wallex book seeded from REST
+2026-11-26 12:48:43,304 INFO rows=6151 skipped_down=488
+2026-11-26 12:49:12,988 INFO rows=6209 skipped_down=488
+2026-11-26 12:49:16,550 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1611)
+2026-11-26 12:49:17,556 INFO wallex connecting
+2026-11-26 12:49:17,869 INFO wallex connected
+2026-11-26 12:49:17,986 INFO wallex book seeded from REST
+2026-11-26 12:49:22,980 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:49:23,984 INFO wallex connecting
+2026-11-26 12:49:24,267 INFO wallex connected
+2026-11-26 12:49:24,397 INFO wallex book seeded from REST
+2026-11-26 12:49:43,144 INFO rows=6263 skipped_down=493
+2026-11-26 12:50:13,370 INFO rows=6322 skipped_down=493
+2026-11-26 12:50:43,065 INFO rows=6380 skipped_down=493
+2026-11-26 12:51:13,284 INFO rows=6439 skipped_down=493
+2026-11-26 12:51:42,971 INFO rows=6497 skipped_down=493
+2026-11-26 12:52:13,221 INFO rows=6556 skipped_down=493
+2026-11-26 12:52:16,737 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1611)
+2026-11-26 12:52:17,742 INFO wallex connecting
+2026-11-26 12:52:18,036 INFO wallex connected
+2026-11-26 12:52:18,188 INFO wallex book seeded from REST
+2026-11-26 12:52:34,020 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:52:35,023 INFO wallex connecting
+2026-11-26 12:52:35,369 INFO wallex connected
+2026-11-26 12:52:35,648 INFO wallex book seeded from REST
+2026-11-26 12:52:40,268 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:52:41,269 INFO wallex connecting
+2026-11-26 12:52:41,650 INFO wallex connected
+2026-11-26 12:52:41,785 INFO wallex book seeded from REST
+2026-11-26 12:52:43,324 INFO rows=6606 skipped_down=502
+2026-11-26 12:52:56,862 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:52:57,868 INFO wallex connecting
+2026-11-26 12:52:58,195 INFO wallex connected
+2026-11-26 12:52:58,336 INFO wallex book seeded from REST
+2026-11-26 12:53:12,984 INFO rows=6661 skipped_down=505
+2026-11-26 12:53:20,396 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:53:21,404 INFO wallex connecting
+2026-11-26 12:53:21,682 INFO wallex connected
+2026-11-26 12:53:21,833 INFO wallex book seeded from REST
+2026-11-26 12:53:43,159 INFO rows=6717 skipped_down=508
+2026-11-26 12:54:00,314 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 12:54:01,323 INFO wallex connecting
+2026-11-26 12:54:01,596 INFO wallex connected
+2026-11-26 12:54:01,727 INFO wallex book seeded from REST
+2026-11-26 12:54:13,321 INFO rows=6773 skipped_down=511
+2026-11-26 12:54:43,031 INFO rows=6831 skipped_down=511
+2026-11-26 12:55:13,208 INFO rows=6890 skipped_down=511
+2026-11-26 12:55:43,440 INFO rows=6949 skipped_down=511
+2026-11-26 12:56:13,159 INFO rows=7007 skipped_down=511
+2026-11-26 12:56:42,971 INFO rows=7065 skipped_down=511
+2026-11-26 12:57:13,237 INFO rows=7124 skipped_down=511
+2026-11-26 12:57:42,955 INFO rows=7182 skipped_down=511
+2026-11-26 12:58:08,016 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1558)
+2026-11-26 12:58:09,021 INFO wallex connecting
+2026-11-26 12:58:09,371 INFO wallex connected
+2026-11-26 12:58:09,539 INFO wallex book seeded from REST
+2026-11-26 12:58:13,068 INFO rows=7238 skipped_down=514
+2026-11-26 12:58:43,316 INFO rows=7297 skipped_down=514
+2026-11-26 12:59:13,019 INFO rows=7355 skipped_down=514
+2026-11-26 12:59:43,285 INFO rows=7414 skipped_down=514
+2026-11-26 13:00:12,940 INFO rows=7472 skipped_down=514
+2026-11-26 13:00:43,144 INFO rows=7531 skipped_down=514
+2026-11-26 13:01:13,425 INFO rows=7590 skipped_down=514
+2026-11-26 13:01:43,091 INFO rows=7648 skipped_down=514
+2026-11-26 13:02:13,315 INFO rows=7707 skipped_down=514
+2026-11-26 13:02:43,049 INFO rows=7765 skipped_down=514
+2026-11-26 13:03:13,269 INFO rows=7824 skipped_down=514
+2026-11-26 13:03:15,774 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1611)
+2026-11-26 13:03:16,784 INFO wallex connecting
+2026-11-26 13:03:17,054 INFO wallex connected
+2026-11-26 13:03:17,258 INFO wallex book seeded from REST
+2026-11-26 13:03:42,940 INFO rows=7879 skipped_down=517
+2026-11-26 13:04:13,238 INFO rows=7938 skipped_down=517
+2026-11-26 13:04:42,956 INFO rows=7996 skipped_down=517
+2026-11-26 13:05:13,125 INFO rows=8055 skipped_down=517
+2026-11-26 13:05:43,373 INFO rows=8114 skipped_down=517
+2026-11-26 13:06:13,129 INFO rows=8172 skipped_down=517
+2026-11-26 13:06:37,744 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1515)
+2026-11-26 13:06:38,751 INFO wallex connecting
+2026-11-26 13:06:39,050 INFO wallex connected
+2026-11-26 13:06:39,235 INFO wallex book seeded from REST
+2026-11-26 13:06:43,353 INFO rows=8229 skipped_down=519
+2026-11-26 13:07:13,066 INFO rows=8287 skipped_down=519
+2026-11-26 13:07:43,237 INFO rows=8346 skipped_down=519
+2026-11-26 13:08:13,034 INFO rows=8404 skipped_down=519
+2026-11-26 13:08:43,315 INFO rows=8463 skipped_down=519
+2026-11-26 13:09:13,065 INFO rows=8521 skipped_down=519
+2026-11-26 13:09:43,315 INFO rows=8580 skipped_down=519
+2026-11-26 13:10:13,000 INFO rows=8638 skipped_down=519
+2026-11-26 13:10:43,253 INFO rows=8697 skipped_down=519
+2026-11-26 13:11:13,003 INFO rows=8755 skipped_down=519
+2026-11-26 13:11:43,207 INFO rows=8814 skipped_down=519
+2026-11-26 13:11:50,831 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:11:51,836 INFO wallex connecting
+2026-11-26 13:11:52,220 INFO wallex connected
+2026-11-26 13:11:52,362 INFO wallex book seeded from REST
+2026-11-26 13:11:55,381 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:11:56,383 INFO wallex connecting
+2026-11-26 13:11:56,669 INFO wallex connected
+2026-11-26 13:11:56,836 INFO wallex book seeded from REST
+2026-11-26 13:12:13,393 INFO rows=8867 skipped_down=525
+2026-11-26 13:12:36,683 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:12:37,684 INFO wallex connecting
+2026-11-26 13:12:37,994 INFO wallex connected
+2026-11-26 13:12:38,132 INFO wallex book seeded from REST
+2026-11-26 13:12:43,148 INFO rows=8922 skipped_down=528
+2026-11-26 13:12:47,731 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1620)
+2026-11-26 13:12:48,736 INFO wallex connecting
+2026-11-26 13:12:49,020 INFO wallex connected
+2026-11-26 13:12:49,178 INFO wallex book seeded from REST
+2026-11-26 13:12:56,864 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1519)
+2026-11-26 13:12:57,872 INFO wallex connecting
+2026-11-26 13:12:58,121 INFO wallex connected
+2026-11-26 13:12:58,263 INFO wallex book seeded from REST
+2026-11-26 13:13:10,043 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2504)
+2026-11-26 13:13:11,048 INFO wallex connecting
+2026-11-26 13:13:11,323 INFO wallex connected
+2026-11-26 13:13:11,443 INFO wallex book seeded from REST
+2026-11-26 13:13:13,244 INFO rows=8972 skipped_down=537
+2026-11-26 13:13:42,939 INFO rows=9030 skipped_down=537
+2026-11-26 13:13:56,576 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1615)
+2026-11-26 13:13:57,580 INFO wallex connecting
+2026-11-26 13:13:57,907 INFO wallex connected
+2026-11-26 13:13:58,081 INFO wallex book seeded from REST
+2026-11-26 13:14:13,082 INFO rows=9086 skipped_down=540
+2026-11-26 13:14:42,225 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1616)
+2026-11-26 13:14:43,203 INFO rows=9143 skipped_down=542
+2026-11-26 13:14:43,227 INFO wallex connecting
+2026-11-26 13:14:43,521 INFO wallex connected
+2026-11-26 13:14:43,721 INFO wallex book seeded from REST
+2026-11-26 13:15:13,360 INFO rows=9201 skipped_down=543
+2026-11-26 13:15:43,003 INFO rows=9259 skipped_down=543
+2026-11-26 13:15:43,335 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2504)
+2026-11-26 13:15:44,343 INFO wallex connecting
+2026-11-26 13:15:44,658 INFO wallex connected
+2026-11-26 13:15:44,809 INFO wallex book seeded from REST
+2026-11-26 13:16:00,280 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1522)
+2026-11-26 13:16:01,283 INFO wallex connecting
+2026-11-26 13:16:01,579 INFO wallex connected
+2026-11-26 13:16:01,746 INFO wallex book seeded from REST
+2026-11-26 13:16:13,112 INFO rows=9312 skipped_down=549
+2026-11-26 13:16:32,613 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:16:33,622 INFO wallex connecting
+2026-11-26 13:16:33,934 INFO wallex connected
+2026-11-26 13:16:34,081 INFO wallex book seeded from REST
+2026-11-26 13:16:43,240 INFO rows=9368 skipped_down=552
+2026-11-26 13:17:13,393 INFO rows=9427 skipped_down=552
+2026-11-26 13:17:43,143 INFO rows=9485 skipped_down=552
+2026-11-26 13:18:13,347 INFO rows=9544 skipped_down=552
+2026-11-26 13:18:43,034 INFO rows=9602 skipped_down=552
+2026-11-26 13:19:13,222 INFO rows=9661 skipped_down=552
+2026-11-26 13:19:42,956 INFO rows=9719 skipped_down=552
+2026-11-26 13:20:13,067 INFO rows=9778 skipped_down=552
+2026-11-26 13:20:43,331 INFO rows=9837 skipped_down=552
+2026-11-26 13:21:13,040 INFO rows=9895 skipped_down=552
+2026-11-26 13:21:43,223 INFO rows=9954 skipped_down=552
+2026-11-26 13:22:12,972 INFO rows=10012 skipped_down=552
+2026-11-26 13:22:43,181 INFO rows=10071 skipped_down=552
+2026-11-26 13:22:54,822 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1618)
+2026-11-26 13:22:55,826 INFO wallex connecting
+2026-11-26 13:22:56,117 INFO wallex connected
+2026-11-26 13:22:56,310 INFO wallex book seeded from REST
+2026-11-26 13:23:07,590 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:23:08,593 INFO wallex connecting
+2026-11-26 13:23:08,882 INFO wallex connected
+2026-11-26 13:23:09,044 INFO wallex book seeded from REST
+2026-11-26 13:23:13,277 INFO rows=10124 skipped_down=558
+2026-11-26 13:23:43,032 INFO rows=10182 skipped_down=558
+2026-11-26 13:24:13,301 INFO rows=10241 skipped_down=558
+2026-11-26 13:24:43,036 INFO rows=10299 skipped_down=558
+2026-11-26 13:25:13,322 INFO rows=10358 skipped_down=558
+2026-11-26 13:25:43,065 INFO rows=10416 skipped_down=558
+2026-11-26 13:25:53,356 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:25:54,364 INFO wallex connecting
+2026-11-26 13:25:54,644 INFO wallex connected
+2026-11-26 13:25:54,792 INFO wallex book seeded from REST
+2026-11-26 13:25:57,373 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:25:58,378 INFO wallex connecting
+2026-11-26 13:25:58,599 INFO wallex connected
+2026-11-26 13:25:58,761 INFO wallex book seeded from REST
+2026-11-26 13:26:13,206 INFO rows=10470 skipped_down=563
+2026-11-26 13:26:41,384 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:26:42,386 INFO wallex connecting
+2026-11-26 13:26:42,735 INFO wallex connected
+2026-11-26 13:26:42,890 INFO wallex book seeded from REST
+2026-11-26 13:26:43,327 INFO rows=10526 skipped_down=566
+2026-11-26 13:27:13,050 INFO rows=10584 skipped_down=566
+2026-11-26 13:27:36,935 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:27:37,937 INFO wallex connecting
+2026-11-26 13:27:38,262 INFO wallex connected
+2026-11-26 13:27:38,437 INFO wallex book seeded from REST
+2026-11-26 13:27:41,313 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1576)
+2026-11-26 13:27:42,318 INFO wallex connecting
+2026-11-26 13:27:42,879 INFO wallex connected
+2026-11-26 13:27:43,184 INFO rows=10636 skipped_down=573
+2026-11-26 13:27:43,286 INFO wallex book seeded from REST
+2026-11-26 13:27:48,603 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1566)
+2026-11-26 13:27:49,605 INFO wallex connecting
+2026-11-26 13:27:49,940 INFO wallex connected
+2026-11-26 13:27:50,073 INFO wallex book seeded from REST
+2026-11-26 13:28:02,591 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1625)
+2026-11-26 13:28:03,600 INFO wallex connecting
+2026-11-26 13:28:03,878 INFO wallex connected
+2026-11-26 13:28:04,033 INFO wallex book seeded from REST
+2026-11-26 13:28:05,645 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:28:06,654 INFO wallex connecting
+2026-11-26 13:28:06,930 INFO wallex connected
+2026-11-26 13:28:07,058 INFO wallex book seeded from REST
+2026-11-26 13:28:13,312 INFO rows=10688 skipped_down=580
+2026-11-26 13:28:43,113 INFO rows=10746 skipped_down=580
+2026-11-26 13:29:13,394 INFO rows=10805 skipped_down=580
+2026-11-26 13:29:20,311 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1669)
+2026-11-26 13:29:21,319 INFO wallex connecting
+2026-11-26 13:29:21,637 INFO wallex connected
+2026-11-26 13:29:21,796 INFO wallex book seeded from REST
+2026-11-26 13:29:42,962 INFO rows=10860 skipped_down=583
+2026-11-26 13:29:43,046 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:29:44,048 INFO wallex connecting
+2026-11-26 13:29:44,346 INFO wallex connected
+2026-11-26 13:29:44,497 INFO wallex book seeded from REST
+2026-11-26 13:30:13,176 INFO rows=10917 skipped_down=585
+2026-11-26 13:30:42,947 INFO rows=10975 skipped_down=585
+2026-11-26 13:31:13,174 INFO rows=11034 skipped_down=585
+2026-11-26 13:31:43,362 INFO rows=11093 skipped_down=585
+2026-11-26 13:32:13,082 INFO rows=11151 skipped_down=585
+2026-11-26 13:32:43,346 INFO rows=11210 skipped_down=585
+2026-11-26 13:33:13,097 INFO rows=11268 skipped_down=585
+2026-11-26 13:33:43,362 INFO rows=11327 skipped_down=585
+2026-11-26 13:34:13,009 INFO rows=11385 skipped_down=585
+2026-11-26 13:34:43,215 INFO rows=11444 skipped_down=585
+2026-11-26 13:35:12,999 INFO rows=11502 skipped_down=585
+2026-11-26 13:35:43,283 INFO rows=11561 skipped_down=585
+2026-11-26 13:36:13,022 INFO rows=11619 skipped_down=585
+2026-11-26 13:36:43,269 INFO rows=11678 skipped_down=585
+2026-11-26 13:37:13,034 INFO rows=11736 skipped_down=585
+2026-11-26 13:37:43,206 INFO rows=11795 skipped_down=585
+2026-11-26 13:38:12,940 INFO rows=11853 skipped_down=585
+2026-11-26 13:38:43,112 INFO rows=11912 skipped_down=585
+2026-11-26 13:39:13,257 INFO rows=11971 skipped_down=585
+2026-11-26 13:39:42,995 INFO rows=12029 skipped_down=585
+2026-11-26 13:40:13,157 INFO rows=12088 skipped_down=585
+2026-11-26 13:40:43,379 INFO rows=12147 skipped_down=585
+2026-11-26 13:41:13,129 INFO rows=12205 skipped_down=585
+2026-11-26 13:41:43,440 INFO rows=12264 skipped_down=585
+2026-11-26 13:42:13,050 INFO rows=12322 skipped_down=585
+2026-11-26 13:42:43,300 INFO rows=12381 skipped_down=585
+2026-11-26 13:43:12,987 INFO rows=12439 skipped_down=585
+2026-11-26 13:43:43,258 INFO rows=12498 skipped_down=585
+2026-11-26 13:44:13,049 INFO rows=12556 skipped_down=585
+2026-11-26 13:44:43,284 INFO rows=12615 skipped_down=585
+2026-11-26 13:45:13,061 INFO rows=12673 skipped_down=585
+2026-11-26 13:45:43,300 INFO rows=12732 skipped_down=585
+2026-11-26 13:46:12,990 INFO rows=12790 skipped_down=585
+2026-11-26 13:46:43,254 INFO rows=12849 skipped_down=585
+2026-11-26 13:46:52,635 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2502)
+2026-11-26 13:46:53,643 INFO wallex connecting
+2026-11-26 13:46:53,989 INFO wallex connected
+2026-11-26 13:46:54,184 INFO wallex book seeded from REST
+2026-11-26 13:47:05,284 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:47:06,293 INFO wallex connecting
+2026-11-26 13:47:06,594 INFO wallex connected
+2026-11-26 13:47:06,751 INFO wallex book seeded from REST
+2026-11-26 13:47:13,430 INFO rows=12903 skipped_down=590
+2026-11-26 13:47:43,159 INFO rows=12961 skipped_down=590
+2026-11-26 13:47:46,006 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2507)
+2026-11-26 13:47:47,012 INFO wallex connecting
+2026-11-26 13:47:47,324 INFO wallex connected
+2026-11-26 13:47:47,469 INFO wallex book seeded from REST
+2026-11-26 13:48:13,315 INFO rows=13017 skipped_down=593
+2026-11-26 13:48:43,065 INFO rows=13075 skipped_down=593
+2026-11-26 13:49:13,317 INFO rows=13134 skipped_down=593
+2026-11-26 13:49:43,018 INFO rows=13192 skipped_down=593
+2026-11-26 13:50:13,300 INFO rows=13251 skipped_down=593
+2026-11-26 13:50:43,051 INFO rows=13309 skipped_down=593
+2026-11-26 13:51:13,362 INFO rows=13368 skipped_down=593
+2026-11-26 13:51:43,134 INFO rows=13426 skipped_down=593
+2026-11-26 13:52:13,425 INFO rows=13485 skipped_down=593
+2026-11-26 13:52:43,142 INFO rows=13543 skipped_down=593
+2026-11-26 13:53:13,373 INFO rows=13602 skipped_down=593
+2026-11-26 13:53:43,192 INFO rows=13660 skipped_down=593
+2026-11-26 13:54:12,975 INFO rows=13718 skipped_down=593
+2026-11-26 13:54:43,221 INFO rows=13777 skipped_down=593
+2026-11-26 13:55:13,426 INFO rows=13836 skipped_down=593
+2026-11-26 13:55:43,206 INFO rows=13894 skipped_down=593
+2026-11-26 13:56:13,390 INFO rows=13953 skipped_down=593
+2026-11-26 13:56:43,175 INFO rows=14011 skipped_down=593
+2026-11-26 13:57:12,941 INFO rows=14069 skipped_down=593
+2026-11-26 13:57:43,254 INFO rows=14128 skipped_down=593
+2026-11-26 13:58:13,426 INFO rows=14187 skipped_down=593
+2026-11-26 13:58:43,223 INFO rows=14245 skipped_down=593
+2026-11-26 13:58:51,918 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2502)
+2026-11-26 13:58:52,926 INFO wallex connecting
+2026-11-26 13:58:53,335 INFO wallex connected
+2026-11-26 13:58:53,559 INFO wallex book seeded from REST
+2026-11-26 13:59:13,425 INFO rows=14300 skipped_down=597
+2026-11-26 13:59:43,165 INFO rows=14358 skipped_down=597
+2026-11-26 14:00:13,316 INFO rows=14417 skipped_down=597
+2026-11-26 14:00:42,961 INFO rows=14475 skipped_down=597
+2026-11-26 14:01:13,221 INFO rows=14534 skipped_down=597
+2026-11-26 14:01:43,370 INFO rows=14593 skipped_down=597
+2026-11-26 14:02:13,112 INFO rows=14651 skipped_down=597
+2026-11-26 14:02:43,379 INFO rows=14710 skipped_down=597
+2026-11-26 14:03:13,065 INFO rows=14768 skipped_down=597
+2026-11-26 14:03:43,316 INFO rows=14827 skipped_down=597
+2026-11-26 14:04:04,236 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1624)
+2026-11-26 14:04:05,244 INFO wallex connecting
+2026-11-26 14:04:05,615 INFO wallex connected
+2026-11-26 14:04:05,741 INFO wallex book seeded from REST
+2026-11-26 14:04:13,050 INFO rows=14882 skipped_down=600
+2026-11-26 14:04:17,731 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1619)
+2026-11-26 14:04:18,737 INFO wallex connecting
+2026-11-26 14:04:19,058 INFO wallex connected
+2026-11-26 14:04:19,211 INFO wallex book seeded from REST
+2026-11-26 14:04:43,300 INFO rows=14938 skipped_down=603
+2026-11-26 14:05:13,043 INFO rows=14996 skipped_down=603
+2026-11-26 14:05:43,209 INFO rows=15055 skipped_down=603
+2026-11-26 14:05:53,598 WARNING wallex disconnected: Extra data: line 2 column 1 (char 2502)
+2026-11-26 14:05:54,606 INFO wallex connecting
+2026-11-26 14:05:54,961 INFO wallex connected
+2026-11-26 14:05:55,114 INFO wallex book seeded from REST
+2026-11-26 14:06:13,394 INFO rows=15111 skipped_down=606
+2026-11-26 14:06:43,188 INFO rows=15169 skipped_down=606
+2026-11-26 14:07:12,972 INFO rows=15227 skipped_down=606
+2026-11-26 14:07:43,175 INFO rows=15286 skipped_down=606
+2026-11-26 14:08:13,377 INFO rows=15345 skipped_down=606
+2026-11-26 14:08:43,128 INFO rows=15403 skipped_down=606
+2026-11-26 14:09:13,346 INFO rows=15462 skipped_down=606
+2026-11-26 14:09:43,016 INFO rows=15520 skipped_down=606
+2026-11-26 14:10:13,294 INFO rows=15579 skipped_down=606
+2026-11-26 14:10:42,962 INFO rows=15637 skipped_down=606
+2026-11-26 14:11:13,237 INFO rows=15696 skipped_down=606
+2026-11-26 14:11:42,948 INFO rows=15754 skipped_down=606
+2026-11-26 14:12:13,253 INFO rows=15813 skipped_down=606
+2026-11-26 14:12:42,972 INFO rows=15871 skipped_down=606
+2026-11-26 14:13:13,129 INFO rows=15930 skipped_down=606
+2026-11-26 14:13:43,331 INFO rows=15989 skipped_down=606
+2026-11-26 14:14:13,097 INFO rows=16047 skipped_down=606
+2026-11-26 14:14:43,357 INFO rows=16106 skipped_down=606
+2026-11-26 14:15:13,065 INFO rows=16164 skipped_down=606
+2026-11-26 14:15:43,284 INFO rows=16223 skipped_down=606
+2026-11-26 14:16:13,425 INFO rows=16282 skipped_down=606
+2026-11-26 14:16:43,160 INFO rows=16340 skipped_down=606
+2026-11-26 14:17:13,362 INFO rows=16399 skipped_down=606
+2026-11-26 14:17:43,049 INFO rows=16457 skipped_down=606
+2026-11-26 14:18:13,252 INFO rows=16516 skipped_down=606
+2026-11-26 14:18:42,972 INFO rows=16574 skipped_down=606
+2026-11-26 14:18:59,182 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1467)
+2026-11-26 14:19:00,184 INFO wallex connecting
+2026-11-26 14:19:00,445 INFO wallex connected
+2026-11-26 14:19:00,583 INFO wallex book seeded from REST
+2026-11-26 14:19:13,144 INFO rows=16630 skipped_down=609
+2026-11-26 14:19:43,361 INFO rows=16689 skipped_down=609
+2026-11-26 14:20:13,048 INFO rows=16747 skipped_down=609
+2026-11-26 14:20:43,129 INFO rows=16806 skipped_down=609
+2026-11-26 14:21:13,164 INFO rows=16865 skipped_down=609
+2026-11-26 14:21:43,121 INFO rows=16924 skipped_down=609
+2026-11-26 14:22:13,171 INFO rows=16983 skipped_down=609
+2026-11-26 14:22:43,220 INFO rows=17042 skipped_down=609
+2026-11-26 14:22:57,226 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1519)
+2026-11-26 14:22:58,235 INFO wallex connecting
+2026-11-26 14:23:02,170 INFO wallex connected
+2026-11-26 14:23:04,847 INFO wallex book seeded from REST
+2026-11-26 14:23:13,142 INFO rows=17086 skipped_down=624
+2026-11-26 14:23:13,688 WARNING wallex disconnected: Extra data: line 2 column 1 (char 1567)
+2026-11-26 14:23:14,693 INFO wallex connecting
+2026-11-26 14:23:15,029 INFO wallex connected
+2026-11-26 14:23:15,195 INFO wallex book seeded from REST
+2026-11-26 14:23:43,040 INFO rows=17142 skipped_down=627
+2026-11-26 14:24:13,032 INFO rows=17201 skipped_down=627
+2026-11-26 14:24:43,151 INFO rows=17260 skipped_down=627
+2026-11-26 14:24:53,621 WARNING nobitex disconnected: received 3012 (registered) no pong; then sent 3012 (registered) no pong
+2026-11-26 14:24:54,630 INFO nobitex connecting
+2026-11-26 14:25:01,416 INFO nobitex connected
+2026-11-26 14:25:02,783 INFO nobitex book seeded from REST
+2026-11-26 14:25:13,084 INFO rows=17301 skipped_down=645
+2026-11-26 14:25:43,137 INFO rows=17360 skipped_down=645
+2026-11-26 14:25:54,577 WARNING wallex disconnected: received 3012 (registered) no pong; then sent 3012 (registered) no pong
+2026-11-26 14:25:55,584 INFO wallex connecting
+2026-11-26 14:25:59,043 INFO wallex connected
+2026-11-26 14:25:59,915 INFO wallex book seeded from REST
+2026-11-26 14:26:13,183 INFO rows=17409 skipped_down=655
+2026-11-26 14:26:41,553 INFO stopped
+2026-11-26 14:45:34,172 INFO writing C:\Users\west laptop\Desktop\arbitrage\data\trxusdt_books.csv
+2026-11-26 14:45:34,173 INFO nobitex connecting
+2026-11-26 14:45:34,243 INFO wallex connecting
+2026-11-26 14:45:35,902 INFO wallex connected
+2026-11-26 14:45:36,007 INFO nobitex connected
+2026-11-26 14:45:36,284 INFO wallex book seeded from REST
+2026-11-26 14:45:36,658 INFO nobitex book seeded from REST
+2026-11-26 14:45:37,040 INFO nobitex first push type=dict
+2026-11-26 14:45:38,414 INFO wallex first push channel=orderbook:TRXUSDT@buyDepth type=dict
+2026-11-26 14:46:04,358 INFO rows=55 skipped_down=4
+2026-11-26 14:46:34,395 INFO rows=114 skipped_down=4
+2026-11-26 14:47:04,509 INFO rows=173 skipped_down=4
+2026-11-26 14:47:34,572 INFO rows=232 skipped_down=4
+2026-11-26 14:48:04,654 INFO rows=291 skipped_down=4
+2026-11-26 14:48:34,707 INFO rows=350 skipped_down=4
+2026-11-26 14:49:04,273 INFO rows=408 skipped_down=4
+2026-11-26 14:49:34,330 INFO rows=467 skipped_down=4
+2026-11-26 14:50:04,391 INFO rows=526 skipped_down=4
+2026-11-26 14:50:27,559 INFO stopped
