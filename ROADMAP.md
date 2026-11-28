@@ -1,6 +1,6 @@
 # Nobitex–Wallex arbitrage
 
-**Current step: 1 — Feasibility recorder (script ready, 24h run not started)**
+**Current step: 1 — feasibility recorder, v2 (script ready, multi-week run not started)**
 
 Update this line when a step finishes. Do not skip ahead. Live orders are step 6, and only if step 2 says the edge is real.
 
@@ -81,25 +81,62 @@ Feeds:
 
 Build a small Python script. No API keys. No orders.
 
-- [x] Connect to both sockets, seed both books from REST, reconnect on drop. Script: `record_books.py`.
+#### v1 (done, 42 h) — kept as legacy, do not append
+
+- [x] Connect to both sockets, seed both books from REST, reconnect on drop. Script: `legacy/record_books_v1.py`.
 - [x] Track best bid, best ask, and size at those levels for `TRXUSDT` on both exchanges.
-- [x] Every 0.5 seconds, while both sockets are up, append one aligned row to `data/trxusdt_books.csv`. The socket pushes on change; the script samples its local copy. A quiet book still counts: these sockets send nothing when nothing changed.
-- [x] Store the age of each book (time since that side last changed). Skip a row only when a socket is down or a side has never arrived. `recorder.log` counts skipped rows and disconnects.
-- [ ] Run long enough to see a quiet night and a busy Iranian evening. Target: at least 24 hours, preferably 3 days. Leave the machine on a stable connection.
+- [x] Every 0.5 s, while both sockets are up, append one aligned row to `data/legacy/trxusdt_books_v1.csv`.
+- [x] Store the age of each book (time since that side last changed). Skip a row only when a socket is down or a side has never arrived. `recorder_v1.log` counts skipped rows and disconnects.
 - [x] Log disconnects. A gap in the file is missing data, not a zero spread.
+- [x] Ran 2026-11-26 11:47 → 2026-11-28 08:39 local (41.9 h, 275,693 rows, 1.83 rows/s).
 
-Suggested columns:
+Schema and findings: `data/legacy/README.md`. In one line: the two venues sat within ±0.2 % gross of each other, only 0.048 % of samples cleared the 0.33 % fee wall, the best net was +0.136 %, and the notional available at those moments was under $14.
+
+#### v2 (ready) — event-driven, depth-aware
+
+v1 could not answer the two questions step 2 asks: a 0.5 s sample cannot see a sub-second window, and a top-of-book row cannot say how many USDT a trade could actually move. v2 fixes both. Same market, same fees, clean new file set.
+
+- [x] Write a row on every book change instead of on a 0.5 s timer. Writes are coalesced to at most 50/s (`--min-interval-ms 20`); a coalesced row is still a full snapshot of both books, so only intermediate states are lost.
+- [x] Store the top 10 levels per side per venue (`--levels`), not just the best. Cost: ~845 bytes/row, and at the observed ~0.7 rows/s that is ~50 MB/day.
+- [x] Compute profitability by walking both books `--levels` deep, not from the best bid/ask pair alone.
+- [x] Add a 5 s idle heartbeat (`--heartbeat`) so a quiet market still produces a regular series.
+- [x] Rotate to one CSV per UTC day under `data/v2/`, so a bad day can be dropped alone and no single file grows unbounded.
+- [x] Keep `nobitex_lastupdate` raw and compute ages only from local receive times. v1 mixed these clocks; the Nobitex `lastUpdate` offset ranged from −12.9 s to +20.4 s.
+- [x] Verify at runtime that Wallex depth channels are full snapshots, not deltas: every observed push was whole-book (31–32 bid levels, 50 ask levels), and the recorder warns if a channel ever collapses to ≤2 levels.
+- [x] Validate the output: every derived column recomputes exactly from the stored depth of the same row.
+- [ ] Run for 2–4 weeks, including at least one volatility event. Prefer a period with a large BTC move or a USD/IRT rate jump; those are when venue gaps usually open.
+
+Columns (`data/v2/<SYMBOL>_books_<YYYY-MM-DD>.csv`):
 
 ```
-ts_local_ms, symbol,
-nobitex_bid, nobitex_bid_qty, nobitex_ask, nobitex_ask_qty, nobitex_book_ts, nobitex_age_ms,
-wallex_bid, wallex_bid_qty, wallex_ask, wallex_ask_qty, wallex_book_ts, wallex_age_ms,
-buy_nobitex_sell_wallex_net_pct,
-buy_wallex_sell_nobitex_net_pct,
-executable_qty, executable_notional_usdt
+ts_local_ms, symbol, trigger,
+nobitex_age_ms, nobitex_recv_ms, nobitex_lastupdate,
+wallex_age_ms, wallex_recv_ms,
+nobitex_levels, wallex_levels,
+nobitex_bids, nobitex_asks, wallex_bids, wallex_asks,
+net_pct_nobitex_to_wallex, net_pct_wallex_to_nobitex,
+best_dir, best_qty, best_notional_usdt,
+profitable_qty, profitable_notional_usdt, profit_usdt_max,
+net_pct_clip_100, net_pct_clip_500, net_pct_clip_2000,
+crossed
 ```
 
-`executable_qty` is the smaller of the ask size on the buy venue and the bid size on the sell venue, for whichever direction has the better net. Notional is in USDT. Rows are every 0.5 seconds. If step 2 shows the gap appearing and vanishing inside that window, record tick-by-tick in a later pass.
+- `trigger` is what caused the row: `nobitex`, `wallex_bid`, `wallex_ask`, or `heartbeat`.
+- Depth columns encode levels as `price:qty;price:qty;…`, best first.
+- `net_pct_*` are after both taker fees. `profit_usdt_max` is the USDT that clears fees across the matched depth; `profitable_notional_usdt` is the buy-side notional that carried it.
+- `best_qty` is the smaller of the size at the buy ask and the size at the sell bid — the clip that fills entirely at the two best prices.
+- A blank `net_pct_clip_*` means the recorded depth cannot fill that clip. It does not mean the clip is unprofitable — raise `--levels` to widen the answerable range. Observed in a 60 s sample (2026-11-28): `net_pct_clip_2000` was blank in 46 of 58 rows because Wallex bid depth inside 10 levels could not absorb $2,000. That is market structure, not a bug.
+- Ages are local receive ages. Wallex only pushes on change, so a large `wallex_age_ms` is silence, not necessarily a stale price. Filter on `crossed` and missing sides, never on age alone.
+
+Run:
+
+```
+python record_books.py                     # record until stopped, data/v2/
+python record_books.py --duration 30       # smoke test
+start_recorder.cmd                         # Windows: run detached, console to data/v2/console.log
+```
+
+Config worth knowing before the run: `--levels`, `--heartbeat`, `--min-interval-ms`, `--nobitex-fee`, `--wallex-fee`, `--clip`, `--out-dir`. New recordings in `data/v2/` are git-ignored on purpose (~50 MB/day); archive them outside the repo.
 
 ### Step 2 — Go / no-go
 
@@ -113,6 +150,20 @@ Read the CSV. Answer these before any trading code:
 - [ ] Write the decision at the bottom of this file: **go**, **no-go**, or **go only for market X above size Y**.
 
 A reasonable “go” bar for a first bot: a positive net gap on a chosen market, on a notional you would bother to trade (decide the number before looking at the results; 5–20 million toman is a sensible starting band), lasting long enough to send two orders (several seconds, not a single tick), and repeating often enough that fees and the occasional failed leg do not wipe the month. If the data misses that bar, stop. Do not tune the definition of “opportunity” until a gap appears.
+
+#### Decision rule, fixed before the v2 run (2026-11-28)
+
+Written now so the v2 data cannot be read backwards into whatever answer is convenient.
+
+For the `TRXUSDT` pair, from `data/v2/` only:
+
+1. A **window** is a run of rows where `net_pct_*` ≥ +0.10 % in one direction and `profit_usdt_max` ≥ 1 USDT, on a `profitable_notional_usdt` of at least **$500**.
+2. Count windows per day and the median duration of each window.
+3. **Go** requires all three: at least **3 windows per day**, a median duration of at least **2 seconds**, and a median `profitable_notional_usdt` of at least **$500** across windows.
+4. **No-go for this pair** if two full weeks of v2 data, including at least one day with a ≥3 % BTC move, produce fewer than 3 qualifying windows per day. On a no-go, retire `TRXUSDT` cross-venue and move the recorder to the **IRT triangular route** (`TRXIRT` / `USDTIRT`), which is the next candidate and a different question.
+5. Do not adjust the thresholds in 1–3 after seeing the data. If they turn out to be wrong, that is a new decision with a written reason, dated in the decision log.
+
+Already answered from v1, so they are not reopened: how often the raw gap is positive (rare), its median when positive (negative after fees), and whether one book being stale manufactures the small positives (it does not — they persist in rows where both books were under 2 s old). What v1 could not answer, and v2 is for: sub-second duration, real fillable size, and whether volatility events open wider gaps.
 
 ### Step 3 — Paper detector
 
@@ -185,3 +236,5 @@ Only after step 2 is “go” and step 3 matches the data.
 | --- | --- | --- |
 | 2026-11-26 | 0 | Plan accepted. Next work is the public-data recorder for TRXUSDT. |
 | 2026-11-26 | 4 | Execution rules agreed: 0.10% net and 1 USDT minimum, limit orders at the measured prices, complete a missed leg unless undoing it is cheaper. |
+| 2026-11-28 | 1 | v1 run analysed (41.9 h): 0.048 % of samples clear fees, best net +0.136 %, <$14 fillable. Not a go, but not a closed question — v1 could not see sub-second windows or depth. v1 frozen as legacy, new file set under `data/v2/`. |
+| 2026-11-28 | 1 | Recorder v2: event-driven writes, 10 levels per side, depth-aware profit, daily UTC files, receive-time ages only. Go/no-go thresholds in step 2 fixed before the run. |

@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# v2 recordings: ~50 MB/day, archive outside the repo instead of committing
+data/v2/

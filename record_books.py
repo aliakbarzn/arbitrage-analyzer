@@ -1,159 +1,66 @@
-"""Record the TRXUSDT order book on Nobitex and Wallex.
+"""Record the TRXUSDT order book on Nobitex and Wallex — event-driven, depth-aware.
 
-No API keys and no orders. Sockets push on change; this process keeps a
-local book and writes one aligned CSV row every half second.
+This is v2 of the feasibility recorder. v1 (legacy/record_books_v1.py) sampled the
+top of book every 0.5 s; that cannot see sub-second dislocations and knows nothing
+about size beyond the best price. v2 changes four things:
+
+* **Event-driven writes.** A row is written when a book changes, not on a timer,
+  so a window shorter than the old sample interval is visible. Writes are
+  coalesced to at most one per --min-interval-ms; a coalesced row is still a full
+  snapshot of both books, so nothing but intermediate states is lost.
+* **Depth.** Each row carries the top --levels levels per side per venue.
+  Profitability is computed by walking both books, not from the best pair alone:
+  `profitable_qty` / `profitable_notional_usdt` / `profit_usdt_max` are the size
+  and money that actually clear fees, and `net_pct_clip_*` is the VWAP net for a
+  fixed clip size.
+* **Honest timestamps.** Rows carry local receive times plus the raw Nobitex
+  `lastUpdate`; the recorder never mixes the two clocks when computing age.
+* **One CSV per UTC day** under data/v2/, so files stay small and a bad day can be
+  dropped without touching the rest.
+
+No API keys and no orders. See ROADMAP.md, step 1.
+
+    python record_books.py --duration 30      # smoke test
+    python record_books.py                    # record until stopped
 """
 
+import argparse
 import asyncio
 import csv
+import datetime as dt
 import json
 import logging
 import time
 import urllib.request
-from decimal import Decimal
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import websockets
 
-SYMBOL = "TRXUSDT"
-SAMPLE_SECONDS = 0.5
-NOBITEX_TAKER = Decimal("0.0013")
-WALLEX_TAKER = Decimal("0.002")
-
-ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "data"
-CSV_PATH = DATA_DIR / "trxusdt_books.csv"
-LOG_PATH = DATA_DIR / "recorder.log"
-
 NOBITEX_WS = "wss://ws.nobitex.ir/connection/websocket"
 WALLEX_WS = "wss://api.wallex.ir/connection/websocket"
-NOBITEX_REST = f"https://apiv2.nobitex.ir/v3/orderbook/{SYMBOL}"
-WALLEX_REST = f"https://api.wallex.ir/v1/depth?symbol={SYMBOL}"
-NOBITEX_CHANNEL = f"public:orderbook-{SYMBOL}"
+NOBITEX_REST = "https://apiv2.nobitex.ir/v3/orderbook/{symbol}"
+WALLEX_REST = "https://api.wallex.ir/v1/depth?symbol={symbol}"
 
-COLUMNS = [
-    "ts_local_ms",
-    "symbol",
-    "nobitex_bid",
-    "nobitex_bid_qty",
-    "nobitex_ask",
-    "nobitex_ask_qty",
-    "nobitex_book_ts",
-    "nobitex_age_ms",
-    "wallex_bid",
-    "wallex_bid_qty",
-    "wallex_ask",
-    "wallex_ask_qty",
-    "wallex_book_ts",
-    "wallex_age_ms",
-    "buy_nobitex_sell_wallex_net_pct",
-    "buy_wallex_sell_nobitex_net_pct",
-    "executable_qty",
-    "executable_notional_usdt",
-]
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data" / "v2"
 
-
-def empty_book():
-    return {
-        "bid": None,
-        "bid_qty": None,
-        "ask": None,
-        "ask_qty": None,
-        "exchange_ts": None,
-        "bid_local_ms": 0,
-        "ask_local_ms": 0,
-        "up": False,
-    }
+feed_log = logging.getLogger("feeds")
 
 
 def now_ms():
     return int(time.time() * 1000)
 
 
-def as_decimal(value):
-    return Decimal(str(value))
-
-
-def best_level(levels, side):
-    prices = [(as_decimal(price), as_decimal(qty)) for price, qty in levels if qty is not None]
-    if not prices:
-        return None, None
-    target = max(price for price, _qty in prices) if side == "bid" else min(price for price, _qty in prices)
-    quantity = sum(qty for price, qty in prices if price == target)
-    return target, quantity
-
-
-def http_json(url):
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "TraderBot/Recorder-1.0.0", "Accept": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return json.loads(response.read().decode())
-
-
-def apply_levels(book, bids, asks, exchange_ts, local):
-    bid, bid_qty = best_level(bids, "bid")
-    ask, ask_qty = best_level(asks, "ask")
-    if bid is None or ask is None or ask < bid:
-        return False
-    book["bid"] = bid
-    book["bid_qty"] = bid_qty
-    book["ask"] = ask
-    book["ask_qty"] = ask_qty
-    book["exchange_ts"] = exchange_ts
-    book["bid_local_ms"] = local
-    book["ask_local_ms"] = local
-    return True
-
-
-def seed_nobitex(book):
-    payload = http_json(NOBITEX_REST)
-    if payload.get("status") != "ok":
-        raise RuntimeError(f"nobitex seed failed: {payload.get('status')}")
-    apply_levels(
-        book,
-        payload.get("bids") or [],
-        payload.get("asks") or [],
-        int(payload.get("lastUpdate") or now_ms()),
-        now_ms(),
-    )
-
-
-def seed_wallex(book):
-    payload = http_json(WALLEX_REST)
-    result = payload.get("result") or payload
-    bids = [(row["price"], row["quantity"]) for row in result.get("bid") or []]
-    asks = [(row["price"], row["quantity"]) for row in result.get("ask") or []]
-    apply_levels(book, bids, asks, now_ms(), now_ms())
-
-
-def net_pct(buy_ask, sell_bid, buy_fee, sell_fee):
-    net = sell_bid * (Decimal(1) - sell_fee) - buy_ask * (Decimal(1) + buy_fee)
-    return (net / buy_ask) * Decimal(100)
-
-
-def book_age_ms(book, local):
-    if not book["bid_local_ms"] or not book["ask_local_ms"]:
+def dec(value):
+    """Parse a feed number to Decimal without going through float."""
+    if isinstance(value, Decimal):
+        return value
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
         return None
-    return local - min(book["bid_local_ms"], book["ask_local_ms"])
-
-
-def json_values(raw):
-    """One socket frame may hold several JSON values, separated or back to back."""
-    decoder = json.JSONDecoder()
-    text = raw.lstrip()
-    values = []
-    offset = 0
-    while offset < len(text):
-        while offset < len(text) and text[offset] in " \r\n\t":
-            offset += 1
-        if offset >= len(text):
-            break
-        value, end = decoder.raw_decode(text, offset)
-        values.append(value)
-        offset = end
-    return values
 
 
 def plain(value):
@@ -164,221 +71,605 @@ def plain(value):
     return value
 
 
-async def read_connect(ws):
-    for _ in range(5):
-        raw = await asyncio.wait_for(ws.recv(), 20)
-        if raw.strip() == "{}":
-            await ws.send("{}")
+def levels_arg(value):
+    pairs = []
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
             continue
-        message = json.loads(raw)
-        if not message:
-            await ws.send("{}")
-            continue
-        if "connect" in message or "error" in message:
-            return message
-    raise RuntimeError("no connect reply")
-
-
-async def socket_loop(name, url, subscribe, on_push, seed, book):
-    delay = 1
-    while True:
-        book["up"] = False
         try:
-            logging.info("%s connecting", name)
-            async with websockets.connect(
-                url,
-                open_timeout=20,
-                ping_interval=20,
-                ping_timeout=30,
-                max_size=8 * 1024 * 1024,
-            ) as ws:
-                await ws.send(json.dumps({"id": 1, "connect": {}}))
-                hello = await read_connect(ws)
-                if "error" in hello:
-                    raise RuntimeError(hello["error"])
-                logging.info("%s connected", name)
-                try:
-                    await asyncio.to_thread(seed)
-                    logging.info("%s book seeded from REST", name)
-                except Exception as exc:
-                    logging.warning("%s REST seed failed: %s", name, exc)
-                for command in subscribe:
-                    await ws.send(json.dumps(command))
-                book["up"] = True
-                delay = 1
-                async for raw in ws:
-                    if raw.strip() == "{}":
-                        await ws.send("{}")
-                        continue
-                    for message in json_values(raw):
-                        if not message:
+            pairs.append(int(item))
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not an integer: {item!r}")
+    return sorted(set(pairs))
+
+
+def parse_levels(raw, side):
+    """Trim a raw level list to (price, qty) Decimals, best first, deduped prices."""
+    out = []
+    for row in raw or []:
+        if isinstance(row, dict):
+            price, qty = row.get("price"), row.get("quantity")
+        elif isinstance(row, (list, tuple)) and len(row) >= 2:
+            price, qty = row[0], row[1]
+        else:
+            continue
+        price, qty = dec(price), dec(qty)
+        if price is None or qty is None or qty <= 0:
+            continue
+        out.append((price, qty))
+    out.sort(key=lambda pq: pq[0], reverse=(side == "bid"))
+    return out
+
+
+def best_level(levels):
+    """(price, summed qty at that price) or (None, None)."""
+    if not levels:
+        return None, None
+    top = levels[0][0]
+    qty = sum(q for p, q in levels if p == top)
+    return top, qty
+
+
+@dataclass
+class Book:
+    name: str
+    bids: list = field(default_factory=list)
+    asks: list = field(default_factory=list)
+    bid_ms: int = 0
+    ask_ms: int = 0
+    push_ms: int = 0
+    lastupdate: int = 0
+    up: bool = False
+    pushes: int = 0
+
+    def recv_ms(self):
+        """Oldest side we hold — the conservative age anchor."""
+        stamps = [t for t in (self.bid_ms, self.ask_ms) if t]
+        return min(stamps) if stamps else 0
+
+    def age_ms(self, local):
+        recv = self.recv_ms()
+        return local - recv if recv else None
+
+    def ready(self):
+        return bool(self.up and self.bids and self.asks)
+
+    def crossed(self):
+        return bool(self.bids and self.asks and self.asks[0][0] <= self.bids[0][0])
+
+
+def net_pct(buy_ask, sell_bid, buy_fee, sell_fee):
+    net = sell_bid * (Decimal(1) - sell_fee) - buy_ask * (Decimal(1) + buy_fee)
+    return (net / buy_ask) * Decimal(100)
+
+
+def depth_walk(buy_book, sell_book, buy_fee, sell_fee, depth):
+    """Match asks of the buy venue against bids of the sell venue, best price first.
+
+    Unit net falls monotonically as we walk, so the walk stops at the first
+    non-profitable unit. Returns (qty, notional, profit) that clear fees.
+    """
+    asks = [[price, qty] for price, qty in buy_book.asks[:depth]]
+    bids = [[price, qty] for price, qty in sell_book.bids[:depth]]
+    i = j = 0
+    qty = notional = profit = Decimal(0)
+    while i < len(asks) and j < len(bids):
+        buy_price, available = asks[i]
+        sell_price, sellable = bids[j]
+        unit_net = sell_price * (Decimal(1) - sell_fee) - buy_price * (Decimal(1) + buy_fee)
+        if unit_net <= 0:
+            break
+        take = min(available, sellable)
+        qty += take
+        notional += take * buy_price
+        profit += take * unit_net
+        asks[i][1] = available - take
+        bids[j][1] = sellable - take
+        if asks[i][1] <= 0:
+            i += 1
+        if bids[j][1] <= 0:
+            j += 1
+    return qty, notional, profit
+
+
+def clip_net(buy_book, sell_book, clip_usdt, buy_fee, sell_fee, depth):
+    """VWAP net percent for spending exactly clip_usdt on the buy leg, or None.
+
+    Only the recorded depth is walked, so every derived column in the CSV can be
+    recomputed from that same row. A blank clip column means the recorded book
+    cannot fill that clip — raise --levels to widen the answerable range.
+    """
+    remaining = clip_usdt
+    qty = cost = Decimal(0)
+    for price, available in buy_book.asks[:depth]:
+        take = min(available, remaining / price)
+        qty += take
+        cost += take * price
+        remaining -= take * price
+        if remaining <= 0:
+            break
+    if remaining > 0 or qty <= 0:
+        return None
+    left, received = qty, Decimal(0)
+    for price, available in sell_book.bids[:depth]:
+        take = min(available, left)
+        received += take * price
+        left -= take
+        if left <= 0:
+            break
+    if left > 0:
+        return None
+    return (received * (Decimal(1) - sell_fee) - cost * (Decimal(1) + buy_fee)) / cost * Decimal(100)
+
+
+def encode_levels(levels, depth):
+    return ";".join(f"{plain(p)}:{plain(q)}" for p, q in levels[:depth])
+
+
+class Recorder:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.books = {"nobitex": Book("nobitex"), "wallex": Book("wallex")}
+        self.event = asyncio.Event()
+        self.last_trigger = "seed"
+        self.last_write = 0.0
+        self.rows = 0
+        self.skipped = 0
+        self.crossed = 0
+        self.debug_seen = {}
+        self.level_warned = set()
+        self.sink = None
+
+    # ---- feed handlers -------------------------------------------------
+
+    def nudge(self, trigger):
+        self.last_trigger = trigger
+        self.event.set()
+
+    def debug_push(self, channel, payload, count):
+        seen = self.debug_seen.get(channel, 0)
+        if seen >= 3:
+            return
+        self.debug_seen[channel] = seen + 1
+        text = json.dumps(payload, ensure_ascii=False)
+        if len(text) > 1500:
+            text = text[:1500] + f"... [{len(text)} chars]"
+        feed_log.info("%s push #%d, %d levels: %s", channel, seen + 1, count, text)
+
+    def check_snapshot(self, channel, count):
+        """Wallex documents full-snapshot pushes. If a channel suddenly collapses to
+        a handful of levels, we are probably receiving deltas and the book is wrong."""
+        if not channel.endswith("Depth"):
+            return
+        previous = self.debug_seen.get(channel + ":count")
+        self.debug_seen[channel + ":count"] = count
+        if previous and previous > 5 and count <= 2 and channel not in self.level_warned:
+            self.level_warned.add(channel)
+            feed_log.warning(
+                "%s sent %d levels after %d — possible incremental push; "
+                "verify before trusting depth", channel, count, previous,
+            )
+
+    def on_nobitex(self, _channel, data):
+        if not isinstance(data, dict):
+            return
+        self.debug_push("nobitex", data, len(data.get("bids") or []) + len(data.get("asks") or []))
+        book = self.books["nobitex"]
+        bids = parse_levels(data.get("bids"), "bid")
+        asks = parse_levels(data.get("asks"), "ask")
+        if not bids or not asks:
+            return
+        local = now_ms()
+        book.bids, book.asks = bids, asks
+        book.bid_ms = book.ask_ms = local
+        book.push_ms = local
+        book.pushes += 1
+        try:
+            book.lastupdate = int(data.get("lastUpdate") or 0)
+        except (TypeError, ValueError):
+            book.lastupdate = 0
+        self.nudge("nobitex")
+
+    def on_wallex(self, channel, data):
+        if isinstance(data, dict):
+            data = data.get("message")
+        if not isinstance(data, list):
+            return
+        self.debug_push(channel, data, len(data))
+        self.check_snapshot(channel, len(data))
+        book = self.books["wallex"]
+        local = now_ms()
+        if channel.endswith("@buyDepth"):
+            levels = parse_levels(data, "bid")
+            if not levels:
+                return
+            book.bids = levels
+            book.bid_ms = local
+            trigger = "wallex_bid"
+        elif channel.endswith("@sellDepth"):
+            levels = parse_levels(data, "ask")
+            if not levels:
+                return
+            book.asks = levels
+            book.ask_ms = local
+            trigger = "wallex_ask"
+        else:
+            return
+        book.push_ms = local
+        book.pushes += 1
+        self.nudge(trigger)
+
+    # ---- seeding -------------------------------------------------------
+
+    def seed_nobitex(self):
+        payload = self.http_json(NOBITEX_REST.format(symbol=self.cfg.symbol))
+        if payload.get("status") != "ok":
+            raise RuntimeError(f"nobitex seed failed: {payload.get('status')}")
+        book = self.books["nobitex"]
+        bids = parse_levels(payload.get("bids"), "bid")
+        asks = parse_levels(payload.get("asks"), "ask")
+        if not bids or not asks:
+            raise RuntimeError("nobitex seed had an empty side")
+        local = now_ms()
+        book.bids, book.asks = bids, asks
+        book.bid_ms = book.ask_ms = book.push_ms = local
+        try:
+            book.lastupdate = int(payload.get("lastUpdate") or 0)
+        except (TypeError, ValueError):
+            book.lastupdate = 0
+        logging.info("nobitex seeded: %d bids / %d asks", len(bids), len(asks))
+
+    def seed_wallex(self):
+        payload = self.http_json(WALLEX_REST.format(symbol=self.cfg.symbol))
+        result = payload.get("result") or payload
+        book = self.books["wallex"]
+        local = now_ms()
+        bids = parse_levels(result.get("bid"), "bid")
+        asks = parse_levels(result.get("ask"), "ask")
+        if bids:
+            book.bids, book.bid_ms = bids, local
+        if asks:
+            book.asks, book.ask_ms = asks, local
+        book.push_ms = local
+        logging.info("wallex seeded: %d bids / %d asks", len(bids), len(asks))
+
+    def http_json(self, url):
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "TraderBot/Recorder-2.0.0", "Accept": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return json.loads(response.read().decode())
+
+    # ---- socket loop ---------------------------------------------------
+
+    async def socket_loop(self, name, url, subscribe, on_push, seed):
+        delay = 1
+        while True:
+            book = self.books[name]
+            book.up = False
+            try:
+                logging.info("%s connecting", name)
+                async with websockets.connect(
+                    url,
+                    open_timeout=20,
+                    ping_interval=20,
+                    ping_timeout=30,
+                    max_size=8 * 1024 * 1024,
+                ) as ws:
+                    await ws.send(json.dumps({"id": 1, "connect": {}}))
+                    hello = await self.read_connect(ws)
+                    if isinstance(hello, dict) and "error" in hello:
+                        raise RuntimeError(hello["error"])
+                    logging.info("%s connected", name)
+                    for attempt in range(3):
+                        try:
+                            await asyncio.to_thread(seed)
+                            break
+                        except Exception as exc:
+                            logging.warning(
+                                "%s REST seed failed (attempt %d/3): %s", name, attempt + 1, exc
+                            )
+                            if attempt == 2:
+                                logging.warning(
+                                    "%s running without a seed; the socket will fill the book "
+                                    "on its first push", name,
+                                )
+                            else:
+                                await asyncio.sleep(1 + attempt)
+                    for command in subscribe:
+                        await ws.send(json.dumps(command))
+                    book.up = True
+                    delay = 1
+                    async for raw in ws:
+                        if raw.strip() == "{}":
                             await ws.send("{}")
                             continue
-                        push = message.get("push") if isinstance(message, dict) else None
-                        if not push:
-                            continue
-                        data = push.get("pub", {}).get("data")
-                        if isinstance(data, str):
-                            data = json.loads(data)
-                        on_push(push.get("channel", ""), data)
-        except asyncio.CancelledError:
-            book["up"] = False
-            raise
-        except Exception as exc:
-            book["up"] = False
-            logging.warning("%s disconnected: %s", name, exc)
-            await asyncio.sleep(delay)
-            delay = min(delay * 2, 30)
-        finally:
-            book["up"] = False
+                        for message in self.json_values(raw):
+                            if not message:
+                                await ws.send("{}")
+                                continue
+                            push = message.get("push") if isinstance(message, dict) else None
+                            if not push:
+                                continue
+                            data = push.get("pub", {}).get("data")
+                            if isinstance(data, str):
+                                try:
+                                    data = json.loads(data)
+                                except json.JSONDecodeError:
+                                    continue
+                            on_push(push.get("channel", ""), data)
+            except asyncio.CancelledError:
+                book.up = False
+                raise
+            except Exception as exc:
+                logging.warning("%s disconnected: %s", name, exc)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+            finally:
+                book.up = False
 
+    @staticmethod
+    async def read_connect(ws):
+        for _ in range(5):
+            raw = await asyncio.wait_for(ws.recv(), 20)
+            if raw.strip() == "{}":
+                await ws.send("{}")
+                continue
+            message = json.loads(raw)
+            if not message:
+                await ws.send("{}")
+                continue
+            if "connect" in message or "error" in message:
+                return message
+        raise RuntimeError("no connect reply")
 
-def on_nobitex(book, _channel, data):
-    if not book.get("saw_push"):
-        book["saw_push"] = True
-        logging.info("nobitex first push type=%s", type(data).__name__)
-    if not isinstance(data, dict):
-        return
-    apply_levels(
-        book,
-        data.get("bids") or [],
-        data.get("asks") or [],
-        int(data.get("lastUpdate") or now_ms()),
-        now_ms(),
-    )
+    @staticmethod
+    def json_values(raw):
+        """One socket frame may hold several JSON values, separated or back to back."""
+        decoder = json.JSONDecoder()
+        text = raw.lstrip()
+        values = []
+        offset = 0
+        while offset < len(text):
+            while offset < len(text) and text[offset] in " \r\n\t":
+                offset += 1
+            if offset >= len(text):
+                break
+            value, end = decoder.raw_decode(text, offset)
+            values.append(value)
+            offset = end
+        return values
 
+    # ---- writing -------------------------------------------------------
 
-def on_wallex(book, channel, data):
-    if not book.get("saw_push"):
-        book["saw_push"] = True
-        logging.info("wallex first push channel=%s type=%s", channel, type(data).__name__)
-    if isinstance(data, dict):
-        data = data.get("message")
-    if not isinstance(data, list):
-        return
-    levels = [(row["price"], row["quantity"]) for row in data if isinstance(row, dict)]
-    local = now_ms()
-    if channel.endswith("@buyDepth"):
-        bid, bid_qty = best_level(levels, "bid")
-        if bid is None:
-            return
-        book["bid"] = bid
-        book["bid_qty"] = bid_qty
-        book["bid_local_ms"] = local
-        book["exchange_ts"] = local
-    elif channel.endswith("@sellDepth"):
-        ask, ask_qty = best_level(levels, "ask")
-        if ask is None:
-            return
-        book["ask"] = ask
-        book["ask_qty"] = ask_qty
-        book["ask_local_ms"] = local
-        book["exchange_ts"] = local
+    def row(self, local, trigger):
+        nobitex = self.books["nobitex"]
+        wallex = self.books["wallex"]
+        fee_nb, fee_wx = self.cfg.nobitex_fee, self.cfg.wallex_fee
+        nb_ask, _ = best_level(nobitex.asks)
+        nb_bid, _ = best_level(nobitex.bids)
+        wx_ask, _ = best_level(wallex.asks)
+        wx_bid, _ = best_level(wallex.bids)
 
-
-async def sample(books, csv_file):
-    writer = csv.DictWriter(csv_file, fieldnames=COLUMNS)
-    written = 0
-    skipped = 0
-    next_report = time.monotonic() + 30
-    while True:
-        await asyncio.sleep(SAMPLE_SECONDS)
-        local = now_ms()
-        nobitex = books["nobitex"]
-        wallex = books["wallex"]
-        nobitex_age = book_age_ms(nobitex, local)
-        wallex_age = book_age_ms(wallex, local)
-        # These sockets send nothing when the book is unchanged, so silence is
-        # not a stale price. Skip only when a socket is down or a side is missing.
-        fresh = (
-            nobitex["up"]
-            and wallex["up"]
-            and nobitex_age is not None
-            and wallex_age is not None
-        )
-        if not fresh:
-            skipped += 1
+        nb_to_wx = net_pct(nb_ask, wx_bid, fee_nb, fee_wx)
+        wx_to_nb = net_pct(wx_ask, nb_bid, fee_wx, fee_nb)
+        if nb_to_wx >= wx_to_nb:
+            best_dir = "nobitex->wallex"
+            buy_book, sell_book = nobitex, wallex
+            buy_fee, sell_fee = fee_nb, fee_wx
         else:
-            buy_nobitex = net_pct(nobitex["ask"], wallex["bid"], NOBITEX_TAKER, WALLEX_TAKER)
-            buy_wallex = net_pct(wallex["ask"], nobitex["bid"], WALLEX_TAKER, NOBITEX_TAKER)
-            if buy_nobitex >= buy_wallex:
-                quantity = min(nobitex["ask_qty"], wallex["bid_qty"])
-                notional = quantity * nobitex["ask"]
-            else:
-                quantity = min(wallex["ask_qty"], nobitex["bid_qty"])
-                notional = quantity * wallex["ask"]
-            writer.writerow(
-                {
-                    "ts_local_ms": local,
-                    "symbol": SYMBOL,
-                    "nobitex_bid": plain(nobitex["bid"]),
-                    "nobitex_bid_qty": plain(nobitex["bid_qty"]),
-                    "nobitex_ask": plain(nobitex["ask"]),
-                    "nobitex_ask_qty": plain(nobitex["ask_qty"]),
-                    "nobitex_book_ts": nobitex["exchange_ts"],
-                    "nobitex_age_ms": nobitex_age,
-                    "wallex_bid": plain(wallex["bid"]),
-                    "wallex_bid_qty": plain(wallex["bid_qty"]),
-                    "wallex_ask": plain(wallex["ask"]),
-                    "wallex_ask_qty": plain(wallex["ask_qty"]),
-                    "wallex_book_ts": wallex["exchange_ts"],
-                    "wallex_age_ms": wallex_age,
-                    "buy_nobitex_sell_wallex_net_pct": plain(buy_nobitex),
-                    "buy_wallex_sell_nobitex_net_pct": plain(buy_wallex),
-                    "executable_qty": plain(quantity),
-                    "executable_notional_usdt": plain(notional),
-                }
-            )
-            csv_file.flush()
-            written += 1
-        if time.monotonic() >= next_report:
-            logging.info("rows=%s skipped_down=%s", written, skipped)
-            next_report += 30
+            best_dir = "wallex->nobitex"
+            buy_book, sell_book = wallex, nobitex
+            buy_fee, sell_fee = fee_wx, fee_nb
 
+        buy_best, buy_qty = best_level(buy_book.asks)
+        sell_best, sell_qty = best_level(sell_book.bids)
+        best_qty = min(buy_qty, sell_qty) if buy_qty and sell_qty else Decimal(0)
 
-async def main():
-    DATA_DIR.mkdir(exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[
-            logging.FileHandler(LOG_PATH, encoding="utf-8"),
-            logging.StreamHandler(),
-        ],
-    )
-    books = {"nobitex": empty_book(), "wallex": empty_book()}
-    new_file = not CSV_PATH.exists() or CSV_PATH.stat().st_size == 0
-    with CSV_PATH.open("a", newline="", encoding="utf-8") as csv_file:
-        if new_file:
-            csv.DictWriter(csv_file, fieldnames=COLUMNS).writeheader()
-            csv_file.flush()
-        logging.info("writing %s", CSV_PATH)
-        await asyncio.gather(
-            socket_loop(
-                "nobitex",
-                NOBITEX_WS,
-                [{"id": 2, "subscribe": {"channel": NOBITEX_CHANNEL}}],
-                lambda channel, data: on_nobitex(books["nobitex"], channel, data),
-                lambda: seed_nobitex(books["nobitex"]),
-                books["nobitex"],
-            ),
-            socket_loop(
-                "wallex",
-                WALLEX_WS,
-                [
-                    {"id": 2, "subscribe": {"channel": f"orderbook:{SYMBOL}@buyDepth"}},
-                    {"id": 3, "subscribe": {"channel": f"orderbook:{SYMBOL}@sellDepth"}},
-                ],
-                lambda channel, data: on_wallex(books["wallex"], channel, data),
-                lambda: seed_wallex(books["wallex"]),
-                books["wallex"],
-            ),
-            sample(books, csv_file),
+        prof_qty, prof_notional, profit = depth_walk(
+            buy_book, sell_book, buy_fee, sell_fee, self.cfg.levels
         )
+        crossed = nobitex.crossed() or wallex.crossed()
+
+        out = {
+            "ts_local_ms": local,
+            "symbol": self.cfg.symbol,
+            "trigger": trigger,
+            "nobitex_age_ms": plain(nobitex.age_ms(local)),
+            "nobitex_recv_ms": plain(nobitex.recv_ms() or None),
+            "nobitex_lastupdate": plain(nobitex.lastupdate or None),
+            "wallex_age_ms": plain(wallex.age_ms(local)),
+            "wallex_recv_ms": plain(wallex.recv_ms() or None),
+            "nobitex_levels": len(nobitex.bids) + len(nobitex.asks),
+            "wallex_levels": len(wallex.bids) + len(wallex.asks),
+            "nobitex_bids": encode_levels(nobitex.bids, self.cfg.levels),
+            "nobitex_asks": encode_levels(nobitex.asks, self.cfg.levels),
+            "wallex_bids": encode_levels(wallex.bids, self.cfg.levels),
+            "wallex_asks": encode_levels(wallex.asks, self.cfg.levels),
+            "net_pct_nobitex_to_wallex": plain(nb_to_wx),
+            "net_pct_wallex_to_nobitex": plain(wx_to_nb),
+            "best_dir": best_dir,
+            "best_qty": plain(best_qty),
+            "best_notional_usdt": plain(best_qty * buy_best),
+            "profitable_qty": plain(prof_qty),
+            "profitable_notional_usdt": plain(prof_notional),
+            "profit_usdt_max": plain(profit),
+            "crossed": int(crossed),
+        }
+        for clip in self.cfg.clip:
+            value = clip_net(
+                buy_book, sell_book, Decimal(clip), buy_fee, sell_fee, self.cfg.levels
+            )
+            out[f"net_pct_clip_{clip}"] = plain(value)
+        return out
+
+    async def writer_loop(self):
+        cfg = self.cfg
+        next_report = time.monotonic() + 30
+        while True:
+            try:
+                await asyncio.wait_for(self.event.wait(), timeout=cfg.heartbeat)
+                trigger = self.last_trigger
+                self.event.clear()
+                elapsed = time.monotonic() - self.last_write
+                if elapsed < cfg.min_interval:
+                    await asyncio.sleep(cfg.min_interval - elapsed)
+                    trigger = self.last_trigger
+                    self.event.clear()
+            except asyncio.TimeoutError:
+                trigger = "heartbeat"
+                self.event.clear()
+
+            local = now_ms()
+            nobitex, wallex = self.books["nobitex"], self.books["wallex"]
+            if not (nobitex.ready() and wallex.ready()):
+                self.skipped += 1
+            else:
+                row = self.row(local, trigger)
+                if row["crossed"]:
+                    self.crossed += 1
+                self.sink.write(row)
+                self.rows += 1
+                self.last_write = time.monotonic()
+
+            if time.monotonic() >= next_report:
+                logging.info(
+                    "rows=%d skipped_down=%d crossed=%d file=%s",
+                    self.rows, self.skipped, self.crossed, self.sink.path.name,
+                )
+                next_report += 30
+
+    async def run(self):
+        cfg = self.cfg
+        self.sink = DailyCsv(cfg.out_dir, cfg.symbol, columns_for(cfg))
+        self.sink.rotate()
+        logging.info("writing %s", self.sink.path)
+        loops = [
+            self.socket_loop(
+                "nobitex", NOBITEX_WS,
+                [{"id": 2, "subscribe": {"channel": f"public:orderbook-{cfg.symbol}"}}],
+                self.on_nobitex, self.seed_nobitex,
+            ),
+            self.socket_loop(
+                "wallex", WALLEX_WS,
+                [
+                    {"id": 2, "subscribe": {"channel": f"orderbook:{cfg.symbol}@buyDepth"}},
+                    {"id": 3, "subscribe": {"channel": f"orderbook:{cfg.symbol}@sellDepth"}},
+                ],
+                self.on_wallex, self.seed_wallex,
+            ),
+            self.writer_loop(),
+        ]
+        if cfg.duration:
+            tasks = [asyncio.create_task(loop) for loop in loops]
+            _done, pending = await asyncio.wait(tasks, timeout=cfg.duration)
+            for task in pending:
+                task.cancel()
+            logging.info("duration reached")
+        else:
+            await asyncio.gather(*loops)
+
+
+class DailyCsv:
+    """Append rows to data/v2/<SYMBOL>_books_<YYYY-MM-DD>.csv, rotating at UTC midnight."""
+
+    def __init__(self, out_dir, symbol, columns):
+        self.out_dir = Path(out_dir)
+        self.symbol = symbol
+        self.columns = columns
+        self.path = None
+        self.file = None
+        self.writer = None
+        self.day = None
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+    def rotate(self, day=None):
+        if day is None:
+            day = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d")
+        if self.file:
+            self.file.close()
+        self.day = day
+        self.path = self.out_dir / f"{self.symbol}_books_{day}.csv"
+        new = not self.path.exists() or self.path.stat().st_size == 0
+        self.file = self.path.open("a", newline="", encoding="utf-8")
+        self.writer = csv.DictWriter(self.file, fieldnames=self.columns)
+        if new:
+            self.writer.writeheader()
+            self.file.flush()
+
+    def write(self, row):
+        day = dt.datetime.fromtimestamp(row["ts_local_ms"] / 1000, dt.UTC).strftime("%Y-%m-%d")
+        if day != self.day:
+            self.rotate(day)
+        self.writer.writerow(row)
+        self.file.flush()
+
+
+def columns_for(cfg):
+    columns = [
+        "ts_local_ms", "symbol", "trigger",
+        "nobitex_age_ms", "nobitex_recv_ms", "nobitex_lastupdate",
+        "wallex_age_ms", "wallex_recv_ms",
+        "nobitex_levels", "wallex_levels",
+        "nobitex_bids", "nobitex_asks", "wallex_bids", "wallex_asks",
+        "net_pct_nobitex_to_wallex", "net_pct_wallex_to_nobitex",
+        "best_dir", "best_qty", "best_notional_usdt",
+        "profitable_qty", "profitable_notional_usdt", "profit_usdt_max",
+    ]
+    columns += [f"net_pct_clip_{clip}" for clip in cfg.clip]
+    columns.append("crossed")
+    return columns
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Event-driven TRXUSDT book recorder (v2).")
+    parser.add_argument("--symbol", default="TRXUSDT")
+    parser.add_argument("--levels", type=int, default=10,
+                        help="depth levels stored per side (default 10; every derived "
+                             "column is computed from exactly this depth)")
+    parser.add_argument("--heartbeat", type=float, default=5.0, help="seconds between idle snapshots")
+    parser.add_argument("--min-interval-ms", type=int, default=20,
+                        help="coalesce writes to at most one per this many ms (default 20 = 50/s)")
+    parser.add_argument("--nobitex-fee", type=float, default=0.0013)
+    parser.add_argument("--wallex-fee", type=float, default=0.0020)
+    parser.add_argument("--clip", type=levels_arg, default=[100, 500, 2000],
+                        help="comma separated USDT clip sizes for VWAP net columns")
+    parser.add_argument("--out-dir", default=str(DATA_DIR))
+    parser.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = run)")
+    cfg = parser.parse_args(argv)
+    cfg.nobitex_fee = Decimal(str(cfg.nobitex_fee))
+    cfg.wallex_fee = Decimal(str(cfg.wallex_fee))
+    cfg.min_interval = cfg.min_interval_ms / 1000.0
+    return cfg
+
+
+def main(argv=None):
+    cfg = parse_args(argv)
+    out_dir = Path(cfg.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    root_handler = logging.FileHandler(out_dir / "recorder.log", encoding="utf-8")
+    stream_handler = logging.StreamHandler()
+    for handler in (root_handler, stream_handler):
+        handler.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[root_handler, stream_handler])
+    feed_handler = logging.FileHandler(out_dir / "feeds_debug.log", encoding="utf-8")
+    feed_handler.setFormatter(formatter)
+    feed_log.setLevel(logging.INFO)
+    feed_log.addHandler(feed_handler)
+    feed_log.propagate = False
+    logging.info(
+        "v2 start symbol=%s levels=%s heartbeat=%ss min_interval=%sms "
+        "fees=nobitex:%s,wallex:%s clips=%s",
+        cfg.symbol, cfg.levels, cfg.heartbeat, cfg.min_interval_ms,
+        cfg.nobitex_fee, cfg.wallex_fee, cfg.clip,
+    )
+    try:
+        asyncio.run(Recorder(cfg).run())
+    except KeyboardInterrupt:
+        logging.info("stopped")
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        logging.info("stopped")
+    main()
