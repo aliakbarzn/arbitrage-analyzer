@@ -17,7 +17,7 @@ Three corrections to the first sketch:
 
 1. Record the **order book**, not the last traded price. A last-trade gap can exist when nobody is offering a price you can actually hit. The tradeable prices are the best ask (what you pay to buy) and the best bid (what you receive to sell), plus the size sitting at those prices.
 2. Write **one aligned row** for both exchanges at the same local time. Two separate price logs are hard to compare, because the rows will not line up.
-3. Judge the gap **after both trading fees**. A raw price difference of 0.2% is a loss if the round trip costs about 0.33%.
+3. Judge the gap **after both trading fees**. A raw price difference of 0.2% is a loss if the round trip costs about 0.26%.
 
 WebSockets are the right feed. Both exchanges publish live books over Centrifugo sockets, and both only push a book when it changes, so the recorder must seed each book with a REST snapshot and then apply socket updates. A CSV file is enough for this study. Keep the raw files; the go / no-go numbers in step 2 are computed from them.
 
@@ -36,20 +36,34 @@ buy on A, sell on B
 net = best_bid_B * (1 - fee_B) - best_ask_A * (1 + fee_A)
 ```
 
-Profit exists only when `net > 0` for a size both books can fill. Use taker fees on both legs. A taker order hits a price that is already on the book. A maker order sits and waits, and the other side can move away before it fills. Conservative planning fees, base tier, toman markets (confirm on your own fee tier before step 2):
+Profit exists only when `net > 0` for a size both books can fill. Use taker fees on both legs: a cross-venue arbitrage has to execute now, so both orders cross the spread.
 
-| Exchange | Market | Maker | Taker | Source |
-| --- | --- | --- | --- | --- |
-| Nobitex | toman, under 100M toman / 30 days | 0.25% | 0.25% | [nobitex.ir/pricing](https://nobitex.ir/pricing/) |
-| Nobitex | tether, same tier | 0.10% | 0.13% | same |
-| Wallex | toman, level 1 | 0.25% | 0.30% | confirm on [wallex.ir/commission](https://wallex.ir/commission) |
-| Wallex | tether, level 1 | 0.10% | 0.13% | confirm on the same page |
+**Maker vs taker — one per fill, never both.** The rate depends on how your order met the book. *Taker*: your order crossed the spread and filled immediately against a resting order. *Maker*: your order rested on the book and someone else filled it. A single fill is one or the other. The only case where both appear on one order is a partial cross where the remainder later rests — each part pays its own rate. So "0.10% maker + 0.13% taker = 0.23%" only applies if one leg rests; a fast arb is taker + taker.
 
-TRX/USDT round trip at the rates below is about **0.33%** before slippage (0.13% + 0.20%). The recorded gap has to clear that, on a size you would actually trade, often enough to matter.
+Confirmed 2026-11-29 from the venues' public fee pages (screenshots supplied by the operator), base tier, USDT market, under 500k USDT of 30-day volume:
+
+| Exchange | Maker | Taker | Higher tiers |
+| --- | --- | --- | --- |
+| Nobitex | 0.10% | 0.13% | taker 0.12 → 0.11 → 0.10 → 0.10 → 0.095 → 0.09 as 30-day volume rises |
+| Wallex (level 1) | 0.10% | 0.13% | level 2 (>500k USDT/30d): maker 0.05%, taker 0.08% |
+
+**Round trip, both legs taker: 0.26%.** One maker + one taker: 0.23%. Both maker: 0.20%. The lowest taker-taker pair on the published tables is 0.09% + 0.09% = **0.18%**, at the top volume tier.
+
+Correction, same date: earlier drafts used Wallex taker **0.20%**, giving a 0.33% round trip. That figure came from a Wallex API documentation example, not the fee page, and it is wrong for this tier. Recordings made before 2026-11-29 were scored at 0.33%; because the CSVs store depth, they can be re-scored at 0.26% offline (`--wallex-fee` now defaults to 0.0013).
+
+Re-scored at 0.26%: BTCUSDT (139.8 min, 45,430 rows) has 15 profitable rows, best $0.03 per moment, $0.52 total on a median $88 of size, **zero qualifying windows**; TRXUSDT v1 (41.9 h) has 1,080 profitable rows, $4.42 total, **zero windows** because top-of-book size never reached $500. At the 0.18% top tier BTCUSDT still yields zero windows. **The binding constraint is size, not spread.**
+
+Also from the same fee page: Wallex level 1 has a daily coin-withdrawal cap of 20,000 USDT. Rebalancing, not trading, is what that cap constrains.
 
 ## Market
 
 First pair: **TRX/USDT**. Both list it (`TRXUSDT`). Checked 2026-11-26: Nobitex order book returned, Wallex market `TRXUSDT` exists and `isZeroFee` is false.
+
+Second pair: **BTC/USDT** (`BTCUSDT`), recorded side by side from 2026-11-29 so step 2 compares two markets instead of betting on one. Checked 2026-11-29: Nobitex `BTCUSDT` returns the book (24 levels a side, ~18 pushes per 12 s); Wallex lists `BTCUSDT` (`isZeroFee` false, `minNotional` 1) and its depth channels push 50 levels a side. Wallex `/v1/markets` exposes no per-symbol maker/taker rate for either pair, so the planning fees below apply to both.
+
+Recording both costs about 9 GB for two weeks: BTCUSDT runs ~6 rows/s at ~990 B/row (~550 MB/day), TRXUSDT ~1 row/s at ~810 B/row (~70 MB/day). `--levels 5` roughly halves the row size.
+
+Operational note, 2026-11-29: Wallex was intermittent from this machine (REST timed out on roughly one call in three; sockets occasionally connected but pushed nothing for 10 s). The recorder reconnects with backoff, re-seeds from REST, and counts `skipped_down`; a gap in a file is missing data, not a quiet market. Watch that counter before drawing conclusions from a thin day.
 
 ## Fees for a TRX/USDT spot order
 
@@ -60,9 +74,9 @@ Assume taker on both legs until a fill proves otherwise.
 | Exchange | Maker | Taker | Notes |
 | --- | --- | --- | --- |
 | Nobitex `TRXUSDT` | 0.10% | 0.13% | Base tier, 30-day volume under 100M toman. [pricing](https://nobitex.ir/pricing/). The fill’s `fee` field is the amount charged. |
-| Wallex `TRXUSDT` | 0.20% | 0.20% | Figure in Wallex’s own API example for a USDT market (`makerFeeRate` / `takerFeeRate` = `0.002`). Your account can differ. Read `GET /v1/account/fee` (header `X-API-Key`) and use the `TRXUSDT` row. |
+| Wallex `TRXUSDT` | 0.10% | 0.13% | Base tier (level 1), confirmed 2026-11-29 on [wallex.ir/commission](https://wallex.ir/commission). Level 2 (>500k USDT/30d): 0.05% / 0.08%. `GET /v1/account/fee` (header `X-API-Key`) reports your own row. |
 
-Planning round trip at these taker rates: **0.33%**. Replace the Wallex number with the API response before the go / no-go.
+Planning round trip at these taker rates: **0.26%**. The earlier 0.33% came from a Wallex API-example rate of 0.20% and is superseded. Replace the numbers with the account response before the go/no-go.
 
 Public market data needs no API key. Nobitex documents that REST calls should come from an Iranian IP.
 
@@ -90,23 +104,25 @@ Build a small Python script. No API keys. No orders.
 - [x] Log disconnects. A gap in the file is missing data, not a zero spread.
 - [x] Ran 2026-11-26 11:47 → 2026-11-28 08:39 local (41.9 h, 275,693 rows, 1.83 rows/s).
 
-Schema and findings: `data/legacy/README.md`. In one line: the two venues sat within ±0.2 % gross of each other, only 0.048 % of samples cleared the 0.33 % fee wall, the best net was +0.136 %, and the notional available at those moments was under $14.
+Schema and findings: `data/legacy/README.md`. In one line: the two venues sat within ±0.2 % gross of each other, only 0.048 % of samples cleared the fee wall, the best net was +0.136 %, and the notional available at those moments was under $14. (Those figures were scored at the superseded 0.33 % round trip; at the confirmed 0.26 % it is 1,080 profitable rows and $4.42 total, still with zero qualifying windows — see the fee section above.)
 
 #### v2 (ready) — event-driven, depth-aware
 
 v1 could not answer the two questions step 2 asks: a 0.5 s sample cannot see a sub-second window, and a top-of-book row cannot say how many USDT a trade could actually move. v2 fixes both. Same market, same fees, clean new file set.
 
 - [x] Write a row on every book change instead of on a 0.5 s timer. Writes are coalesced to at most 50/s (`--min-interval-ms 20`); a coalesced row is still a full snapshot of both books, so only intermediate states are lost.
-- [x] Store the top 10 levels per side per venue (`--levels`), not just the best. Cost: ~845 bytes/row, and at the observed ~0.7 rows/s that is ~50 MB/day.
+- [x] Store the top 10 levels per side per venue (`--levels`), not just the best. Cost measured 2026-11-29: ~810 B/row for TRXUSDT (~70 MB/day at ~1 row/s) and ~990 B/row for BTCUSDT (~550 MB/day at ~6 rows/s).
 - [x] Compute profitability by walking both books `--levels` deep, not from the best bid/ask pair alone.
 - [x] Add a 5 s idle heartbeat (`--heartbeat`) so a quiet market still produces a regular series.
 - [x] Rotate to one CSV per UTC day under `data/v2/`, so a bad day can be dropped alone and no single file grows unbounded.
 - [x] Keep `nobitex_lastupdate` raw and compute ages only from local receive times. v1 mixed these clocks; the Nobitex `lastUpdate` offset ranged from −12.9 s to +20.4 s.
 - [x] Verify at runtime that Wallex depth channels are full snapshots, not deltas: every observed push was whole-book (31–32 bid levels, 50 ask levels), and the recorder warns if a channel ever collapses to ≤2 levels.
 - [x] Validate the output: every derived column recomputes exactly from the stored depth of the same row.
-- [ ] Run for 2–4 weeks, including at least one volatility event. Prefer a period with a large BTC move or a USD/IRT rate jump; those are when venue gaps usually open.
+- [x] One directory per symbol (`data/v2/<SYMBOL>/`) so TRXUSDT and BTCUSDT record at the same time without sharing a log file. Verified 2026-11-29 with both processes running side by side.
+- [x] Fail fast on a wrong market name: an HTTP 400/404/422 from either venue's REST seed stops the run with a hint to use the venue's exact symbol, and a run that writes no row within `--no-data-timeout` (120 s) exits non-zero instead of idling on an empty file.
+- [ ] Run `TRXUSDT` and `BTCUSDT` in parallel for 2–4 weeks, including at least one volatility event. Prefer a period with a large BTC move or a USD/IRT rate jump; those are when venue gaps usually open. BTC move matters most now that BTCUSDT is one of the candidates.
 
-Columns (`data/v2/<SYMBOL>_books_<YYYY-MM-DD>.csv`):
+Columns (`data/v2/<SYMBOL>/<SYMBOL>_books_<YYYY-MM-DD>.csv`):
 
 ```
 ts_local_ms, symbol, trigger,
@@ -131,12 +147,14 @@ crossed
 Run:
 
 ```
-python record_books.py                     # record until stopped, data/v2/
+python record_books.py                     # TRXUSDT -> data/v2/TRXUSDT/
+python record_books.py --symbol BTCUSDT    # BTCUSDT -> data/v2/BTCUSDT/
 python record_books.py --duration 30       # smoke test
-start_recorder.cmd                         # Windows: run detached, console to data/v2/console.log
+start_all_recorders.cmd                    # Windows: both symbols, detached
+start_recorder.cmd BTCUSDT                 # Windows: one symbol
 ```
 
-Config worth knowing before the run: `--levels`, `--heartbeat`, `--min-interval-ms`, `--nobitex-fee`, `--wallex-fee`, `--clip`, `--out-dir`. New recordings in `data/v2/` are git-ignored on purpose (~50 MB/day); archive them outside the repo.
+Config worth knowing before the run: `--symbol`, `--levels`, `--heartbeat`, `--min-interval-ms`, `--nobitex-fee`, `--wallex-fee`, `--clip`, `--out-dir`. New recordings in `data/v2/` are git-ignored on purpose (~600 MB/day for both symbols); archive them outside the repo.
 
 ### Step 2 — Go / no-go
 
@@ -149,19 +167,24 @@ Read the CSV. Answer these before any trading code:
 - [ ] How often was one book stale? Stale rows do not count as opportunities.
 - [ ] Write the decision at the bottom of this file: **go**, **no-go**, or **go only for market X above size Y**.
 
-A reasonable “go” bar for a first bot: a positive net gap on a chosen market, on a notional you would bother to trade (decide the number before looking at the results; 5–20 million toman is a sensible starting band), lasting long enough to send two orders (several seconds, not a single tick), and repeating often enough that fees and the occasional failed leg do not wipe the month. If the data misses that bar, stop. Do not tune the definition of “opportunity” until a gap appears.
+A "go" bar for a first bot: windows as defined below, frequent enough and large enough that fees and the occasional failed leg do not wipe the month. Size is no longer a gate (2026-11-29), but it still decides the business case: record the median profit per window and the implied daily total, and treat a daily total that cannot cover one unwound leg as a no-go regardless of how many windows appear.
 
-#### Decision rule, fixed before the v2 run (2026-11-28)
+#### Decision rule (2026-11-28; symbol comparison 2026-11-29; size floor removed 2026-11-29 at the operator's direction)
 
-Written now so the v2 data cannot be read backwards into whatever answer is convenient.
+Written so the data cannot be read backwards into whatever answer is convenient. The one deliberate amendment is item 1 below, dated in the decision log: the achievable profit is the operative figure, so the $500 size floor was dropped and the profit threshold set to $0.05.
 
-For the `TRXUSDT` pair, from `data/v2/` only:
+Apply identically and separately to each recorded pair (`TRXUSDT`, `BTCUSDT`), from its own `data/v2/<SYMBOL>/` directory:
 
-1. A **window** is a run of rows where `net_pct_*` ≥ +0.10 % in one direction and `profit_usdt_max` ≥ 1 USDT, on a `profitable_notional_usdt` of at least **$500**.
-2. Count windows per day and the median duration of each window.
-3. **Go** requires all three: at least **3 windows per day**, a median duration of at least **2 seconds**, and a median `profitable_notional_usdt` of at least **$500** across windows.
-4. **No-go for this pair** if two full weeks of v2 data, including at least one day with a ≥3 % BTC move, produce fewer than 3 qualifying windows per day. On a no-go, retire `TRXUSDT` cross-venue and move the recorder to the **IRT triangular route** (`TRXIRT` / `USDTIRT`), which is the next candidate and a different question.
-5. Do not adjust the thresholds in 1–3 after seeing the data. If they turn out to be wrong, that is a new decision with a written reason, dated in the decision log.
+1. A **window** is a run of rows where `net_pct_*` ≥ +0.10 % in one direction and `profit_usdt_max` ≥ **$0.05**. No minimum notional: size is an input to profit, not a gate of its own.
+2. Count windows per day, the median duration of each window, and the median profit per window.
+3. **A pair qualifies** only with both: at least **3 windows per day**, and a median duration of at least **2 seconds** (enough time to send two orders). Median profit per window is reported, not gated beyond the $0.05 in item 1.
+4. **Pick one market.** If both pairs qualify, keep the one with more qualifying windows per day, tie-broken by the larger daily total of one-execution-per-window profit. Do not run two symbols because both are merely close.
+5. **No-go for both** if two full weeks of v2 data — including at least one day with a ≥3 % BTC move — leave neither pair qualifying. Then retire cross-venue USDT pairs and move the recorder to the **IRT triangular route** (`TRXIRT` / `USDTIRT`), which is the next candidate and a different question.
+6. Do not adjust the thresholds in 1–4 again after seeing the data without a dated entry in the decision log. The 2026-11-29 amendment is such an entry.
+
+**Interim evidence, BTCUSDT, 2026-11-29, 4 h 25 m (82,571 rows), scored at 0.26 %:** 3 windows, ~16/day extrapolated, median duration 8.3 s, median profit per window $0.29, best window $0.88 on $404 of size, best-level net +0.417 %. Total if one trade is executed per window at its best instant: **$1.40 in 4.4 h ≈ $8/day**. All three windows pointed the same way (buy Wallex, sell Nobitex), which drains BTC on Nobitex and USDT on Wallex.
+
+**TRXUSDT v1 (41.9 h, top of book only), same scoring:** 0 windows — its best single moment was $0.03, below the $0.05 threshold. v1 stored no depth, so this cannot settle TRX; only a v2 TRX recording can.
 
 Already answered from v1, so they are not reopened: how often the raw gap is positive (rare), its median when positive (negative after fees), and whether one book being stale manufactures the small positives (it does not — they persist in rows where both books were under 2 s old). What v1 could not answer, and v2 is for: sub-second duration, real fillable size, and whether volatility events open wider gaps.
 
@@ -183,7 +206,9 @@ Still no orders.
 
 Decided 2026-11-26, before any order code. Capital sits on both exchanges as TRX and USDT. The trade buys the ask on the cheap book and sells the bid on the expensive book. Nothing is withdrawn for the trade itself.
 
-**When to trade.** Trigger only when the net after both taker fees is at least **0.10%**. At Nobitex 0.13% and Wallex 0.20%, that is a raw gap of about **0.43%**: the sell bid is 0.43% above the buy ask. Break-even is about **0.33%**. Also require at least **1 USDT** of profit on the size both books can fill. A smaller percent gap on a large size is a trade. A large percent on a few TRX is dust. Do not raise the percent trigger to avoid dust; the 1 USDT floor does that.
+**When to trade.** Trigger only when the net after both taker fees is at least **0.10%**. At 0.13% taker on each venue (0.26% round trip), that is a raw gap of about **0.36%**: the sell bid must sit 0.36% above the buy ask. Break-even is **0.26%**. Also require at least **1 USDT** of profit on the size both books can fill. A smaller percent gap on a large size is a trade. A large percent on a few TRX is dust. Do not raise the percent trigger to avoid dust; the 1 USDT floor does that.
+
+*Measurement vs execution.* The step-2 rule counts a window from **$0.05** of achievable profit, because that measures the market. This execution floor stays at **1 USDT** until one-leg-fill losses are quantified: a single failed leg that has to be unwound costs one spread plus two fees, which is tens to hundreds of times a five-cent window. If the operator lowers this floor too, it is a decision-log entry, not a quiet edit.
 
 ```
 net = sell_bid * (1 - sell_fee) - buy_ask * (1 + buy_fee)
@@ -205,7 +230,7 @@ Replace the Wallex fee with `GET /v1/account/fee` before this number is treated 
 ### Step 5 — Read-only account check
 
 - [ ] Create API keys on both exchanges with the minimum permission needed for balances and open orders.
-- [ ] Read balances and fee tier. Replace the planning fees in this file with the account’s real maker/taker rates.
+- [ ] Read balances and fee tier. Replace the planning fees in this file with the account’s real maker/taker rates. (Public pages confirmed the base tier on 2026-11-29; the account-level `GET /v1/account/fee` is still pending.)
 - [ ] Place no orders in this step.
 
 ### Step 6 — Live execution, capped
@@ -238,3 +263,6 @@ Only after step 2 is “go” and step 3 matches the data.
 | 2026-11-26 | 4 | Execution rules agreed: 0.10% net and 1 USDT minimum, limit orders at the measured prices, complete a missed leg unless undoing it is cheaper. |
 | 2026-11-28 | 1 | v1 run analysed (41.9 h): 0.048 % of samples clear fees, best net +0.136 %, <$14 fillable. Not a go, but not a closed question — v1 could not see sub-second windows or depth. v1 frozen as legacy, new file set under `data/v2/`. |
 | 2026-11-28 | 1 | Recorder v2: event-driven writes, 10 levels per side, depth-aware profit, daily UTC files, receive-time ages only. Go/no-go thresholds in step 2 fixed before the run. |
+| 2026-11-29 | 1 | Add BTCUSDT as a second candidate, recorded in parallel with TRXUSDT into per-symbol directories. Step 2 rule extended to a two-market comparison before any real v2 data existed. |
+| 2026-11-29 | 1 | Fees confirmed from the venues' public pages: both are 0.10% maker / 0.13% taker at base tier on USDT markets. Two-leg taker round trip is **0.26%**, superseding the 0.33% built on a Wallex API-example rate. Re-scored data: still zero qualifying windows (BTCUSDT and TRXUSDT); the binding constraint is now size, not spread. |
+| 2026-11-29 | 2 | At the operator's direction the $500 size floor is removed from the window definition (profit is the operative figure, size is an input to it) and the profit threshold becomes **$0.05**. Under this rule BTCUSDT qualifies on 4.4 h of data: ~16 windows/day, median 8.3 s, median $0.29 per window, ≈$8/day at perfect execution. The live-execution floor stays at 1 USDT until one-leg-fill losses are quantified. |

@@ -15,13 +15,15 @@ about size beyond the best price. v2 changes four things:
   fixed clip size.
 * **Honest timestamps.** Rows carry local receive times plus the raw Nobitex
   `lastUpdate`; the recorder never mixes the two clocks when computing age.
-* **One CSV per UTC day** under data/v2/, so files stay small and a bad day can be
-  dropped without touching the rest.
+* **One CSV per UTC day, one directory per symbol** (`data/v2/<SYMBOL>/`), so files
+  stay small, a bad day can be dropped without touching the rest, and several
+  symbols can be recorded at the same time by separate processes.
 
 No API keys and no orders. See ROADMAP.md, step 1.
 
     python record_books.py --duration 30      # smoke test
     python record_books.py                    # record until stopped
+    python record_books.py --symbol BTCUSDT   # a second symbol, side by side
 """
 
 import argparse
@@ -31,6 +33,7 @@ import datetime as dt
 import json
 import logging
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -217,6 +220,9 @@ class Recorder:
         self.rows = 0
         self.skipped = 0
         self.crossed = 0
+        self.fatal = None
+        self.tasks = []
+        self.started = time.monotonic()
         self.debug_seen = {}
         self.level_warned = set()
         self.sink = None
@@ -226,6 +232,15 @@ class Recorder:
     def nudge(self, trigger):
         self.last_trigger = trigger
         self.event.set()
+
+    def fail(self, message):
+        """Stop every loop with an error; the process exits non-zero."""
+        if self.fatal:
+            return
+        self.fatal = message
+        logging.error("%s", message)
+        for task in self.tasks:
+            task.cancel()
 
     def debug_push(self, channel, payload, count):
         seen = self.debug_seen.get(channel, 0)
@@ -366,6 +381,26 @@ class Recorder:
                         try:
                             await asyncio.to_thread(seed)
                             break
+                        except urllib.error.HTTPError as exc:
+                            # 400/404/422 on the very first call means the venue does
+                            # not know this market name; retrying cannot help.
+                            if exc.code in (400, 404, 422) and attempt == 0:
+                                self.fail(
+                                    f"{name} rejected symbol {self.cfg.symbol!r} with "
+                                    f"HTTP {exc.code}. The market name is wrong — use the "
+                                    f"venue's exact symbol, e.g. BTCUSDT, not BTC."
+                                )
+                                return
+                            logging.warning(
+                                "%s REST seed failed (attempt %d/3): %s", name, attempt + 1, exc
+                            )
+                            if attempt == 2:
+                                logging.warning(
+                                    "%s running without a seed; the socket will fill the book "
+                                    "on its first push", name,
+                                )
+                            else:
+                                await asyncio.sleep(1 + attempt)
                         except Exception as exc:
                             logging.warning(
                                 "%s REST seed failed (attempt %d/3): %s", name, attempt + 1, exc
@@ -540,6 +575,22 @@ class Recorder:
                 )
                 next_report += 30
 
+            # Nothing usable after a while usually means a wrong symbol or a dead
+            # feed; exiting non-zero beats writing an empty file forever.
+            if (
+                self.rows == 0
+                and cfg.no_data_timeout
+                and time.monotonic() - self.started >= cfg.no_data_timeout
+            ):
+                self.fail(
+                    f"no rows written in {cfg.no_data_timeout:.0f}s for symbol "
+                    f"{cfg.symbol!r}: check the market name and whether both venues are up "
+                    f"(skipped_down={self.skipped}, nobitex_pushes="
+                    f"{self.books['nobitex'].pushes}, wallex_pushes="
+                    f"{self.books['wallex'].pushes})"
+                )
+                return
+
     async def run(self):
         cfg = self.cfg
         self.sink = DailyCsv(cfg.out_dir, cfg.symbol, columns_for(cfg))
@@ -561,14 +612,25 @@ class Recorder:
             ),
             self.writer_loop(),
         ]
+        self.tasks = [asyncio.create_task(loop) for loop in loops]
         if cfg.duration:
-            tasks = [asyncio.create_task(loop) for loop in loops]
-            _done, pending = await asyncio.wait(tasks, timeout=cfg.duration)
+            _done, pending = await asyncio.wait(self.tasks, timeout=cfg.duration)
             for task in pending:
                 task.cancel()
             logging.info("duration reached")
         else:
-            await asyncio.gather(*loops)
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.fatal:
+            # A run that never wrote a row leaves only a header; do not leave that
+            # behind as if it were data.
+            if self.rows == 0 and self.sink.created and self.sink.path:
+                self.sink.file.close()
+                try:
+                    self.sink.path.unlink()
+                    logging.info("removed empty %s", self.sink.path)
+                except OSError as exc:
+                    logging.warning("could not remove %s: %s", self.sink.path, exc)
+            raise SystemExit(f"fatal: {self.fatal}")
 
 
 class DailyCsv:
@@ -582,6 +644,7 @@ class DailyCsv:
         self.file = None
         self.writer = None
         self.day = None
+        self.created = False
         self.out_dir.mkdir(parents=True, exist_ok=True)
 
     def rotate(self, day=None):
@@ -592,6 +655,7 @@ class DailyCsv:
         self.day = day
         self.path = self.out_dir / f"{self.symbol}_books_{day}.csv"
         new = not self.path.exists() or self.path.stat().st_size == 0
+        self.created = new
         self.file = self.path.open("a", newline="", encoding="utf-8")
         self.writer = csv.DictWriter(self.file, fieldnames=self.columns)
         if new:
@@ -632,12 +696,21 @@ def parse_args(argv=None):
     parser.add_argument("--min-interval-ms", type=int, default=20,
                         help="coalesce writes to at most one per this many ms (default 20 = 50/s)")
     parser.add_argument("--nobitex-fee", type=float, default=0.0013)
-    parser.add_argument("--wallex-fee", type=float, default=0.0020)
+    parser.add_argument("--wallex-fee", type=float, default=0.0013,
+                        help="confirmed 2026-11-29 from the public fee page: base tier, "
+                             "USDT market, taker 0.13%%")
     parser.add_argument("--clip", type=levels_arg, default=[100, 500, 2000],
                         help="comma separated USDT clip sizes for VWAP net columns")
-    parser.add_argument("--out-dir", default=str(DATA_DIR))
+    parser.add_argument("--out-dir", default=None,
+                        help="output directory (default data/v2/<SYMBOL>, so two symbols "
+                             "can run at once without sharing log files)")
     parser.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = run)")
+    parser.add_argument("--no-data-timeout", type=float, default=120,
+                        help="exit non-zero if no row is written within this many seconds "
+                             "(default 120, 0 disables)")
     cfg = parser.parse_args(argv)
+    if not cfg.out_dir:
+        cfg.out_dir = str(DATA_DIR / cfg.symbol)
     cfg.nobitex_fee = Decimal(str(cfg.nobitex_fee))
     cfg.wallex_fee = Decimal(str(cfg.wallex_fee))
     cfg.min_interval = cfg.min_interval_ms / 1000.0

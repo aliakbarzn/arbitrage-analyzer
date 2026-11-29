@@ -25,7 +25,7 @@ buy_wallex_sell_nobitex_net_pct,
 executable_qty, executable_notional_usdt
 ```
 
-Net percent is after both taker fees (Nobitex 0.13 %, Wallex 0.20 %).
+Net percent is after both taker fees **as assumed at the time** (Nobitex 0.13 %, Wallex 0.20 % = 0.33 % round trip). The Wallex rate was later corrected to 0.13 % (0.26 % round trip, confirmed on the venue's fee page 2026-11-29). Re-scored at 0.26 %, this file has 1,080 profitable rows, $4.42 of total theoretical profit, and still zero qualifying windows because top-of-book size never reached $500.
 
 ## What it showed
 
