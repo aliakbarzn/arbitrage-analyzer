@@ -1,6 +1,6 @@
 # Nobitex–Wallex arbitrage
 
-**Current step: 1 — feasibility recorder, v2 (script ready, multi-week run not started)**
+**Current step: 2 — go/no-go (TRXUSDT v2, 24.5 h scored at 0.26 %; multi-week run and BTCUSDT data still missing)**
 
 Update this line when a step finishes. Do not skip ahead. Live orders are step 6, and only if step 2 says the edge is real.
 
@@ -51,7 +51,7 @@ Confirmed 2026-11-29 from the venues' public fee pages (screenshots supplied by 
 
 Correction, same date: earlier drafts used Wallex taker **0.20%**, giving a 0.33% round trip. That figure came from a Wallex API documentation example, not the fee page, and it is wrong for this tier. Recordings made before 2026-11-29 were scored at 0.33%; because the CSVs store depth, they can be re-scored at 0.26% offline (`--wallex-fee` now defaults to 0.0013).
 
-Re-scored at 0.26%: BTCUSDT (139.8 min, 45,430 rows) has 15 profitable rows, best $0.03 per moment, $0.52 total on a median $88 of size, **zero qualifying windows**; TRXUSDT v1 (41.9 h) has 1,080 profitable rows, $4.42 total, **zero windows** because top-of-book size never reached $500. At the 0.18% top tier BTCUSDT still yields zero windows. **The binding constraint is size, not spread.**
+Re-scored at 0.26%: BTCUSDT (139.8 min, 45,430 rows) has 15 profitable rows, best $0.03 per moment, $0.52 total on a median $88 of size, **zero qualifying windows** in that segment (the full 4 h 25 m sample is scored under step 2); TRXUSDT v1 (41.9 h) has 1,080 profitable rows, $4.42 total, **zero windows** because top-of-book size never reached $500. At the 0.18% top tier BTCUSDT still yields zero windows. **The binding constraint is size, not spread.**
 
 Also from the same fee page: Wallex level 1 has a daily coin-withdrawal cap of 20,000 USDT. Rebalancing, not trading, is what that cap constrains.
 
@@ -91,7 +91,7 @@ Feeds:
 
 - [x] Write this file and agree the first experiment is a recorder, not a trader.
 
-### Step 1 — Feasibility recorder ← current
+### Step 1 — Feasibility recorder
 
 Build a small Python script. No API keys. No orders.
 
@@ -121,6 +121,7 @@ v1 could not answer the two questions step 2 asks: a 0.5 s sample cannot see a s
 - [x] One directory per symbol (`data/v2/<SYMBOL>/`) so TRXUSDT and BTCUSDT record at the same time without sharing a log file. Verified 2026-11-29 with both processes running side by side.
 - [x] Fail fast on a wrong market name: an HTTP 400/404/422 from either venue's REST seed stops the run with a hint to use the venue's exact symbol, and a run that writes no row within `--no-data-timeout` (120 s) exits non-zero instead of idling on an empty file.
 - [ ] Run `TRXUSDT` and `BTCUSDT` in parallel for 2–4 weeks, including at least one volatility event. Prefer a period with a large BTC move or a USD/IRT rate jump; those are when venue gaps usually open. BTC move matters most now that BTCUSDT is one of the candidates.
+  - 2026-11-28/29: TRXUSDT v2 recorded 24.55 h (180,492 rows, 10 levels); BTCUSDT files are not in the workspace. The full 2–4 week run is still pending.
 
 Columns (`data/v2/<SYMBOL>/<SYMBOL>_books_<YYYY-MM-DD>.csv`):
 
@@ -156,7 +157,7 @@ start_recorder.cmd BTCUSDT                 # Windows: one symbol
 
 Config worth knowing before the run: `--symbol`, `--levels`, `--heartbeat`, `--min-interval-ms`, `--nobitex-fee`, `--wallex-fee`, `--clip`, `--out-dir`. New recordings in `data/v2/` are git-ignored on purpose (~600 MB/day for both symbols); archive them outside the repo.
 
-### Step 2 — Go / no-go
+### Step 2 — Go / no-go ← current
 
 Read the CSV. Answer these before any trading code:
 
@@ -186,7 +187,28 @@ Apply identically and separately to each recorded pair (`TRXUSDT`, `BTCUSDT`), f
 
 **TRXUSDT v1 (41.9 h, top of book only), same scoring:** 0 windows — its best single moment was $0.03, below the $0.05 threshold. v1 stored no depth, so this cannot settle TRX; only a v2 TRX recording can.
 
+**TRXUSDT v2, 2026-11-28/29 (24.55 h, 180,492 rows, 10 levels), re-scored at 0.26 %.** The running recorder still logged Wallex at 0.20 % (`fees=...wallex:0.002`), so the CSV's `net_pct_*` and `profit_usdt_max` columns are 0.33 %-scored; the figures below are recomputed from the stored ladders at 0.13 % + 0.13 %.
+
+- 39 windows, all `nobitex->wallex`; ~38/day (6 in the first 8.7 h, 33 in the last 15.8 h).
+- Median duration **1.12 s**, median profit **$0.283**, median size **$54**, largest **$419**. One execution per window at its best instant: **$25.54** (~$25/day).
+- Passes `≥3 windows/day`; **fails `median duration ≥2 s`**. TRXUSDT therefore does **not** qualify under the current rule.
+- Eight windows ≥$1 carry $17.04 (67 %); their median duration is 4.68 s. The 1.12 s median is dragged down by sub-second, $0.05–$0.50 dust.
+- The dominant event is 13:52–13:58 on 2026-11-29: five windows, $11.59. Buy Nobitex ~0.2991–0.2992 → sell Wallex **0.30384–0.32**, 145–357 TRX, net +1.29 % to +6.70 %, durations 0.1–55 s. The outlier bids appear in fresh Wallex pushes (age 21–35 ms) and are real resting orders, not merge artifacts. The 0.32 / +6.70 % one lasted ~0.1 s and is not realistically capturable.
+- The edge is a **single detached Wallex bid** far above the rest of Wallex's own ladder, not a broad cross-venue spread. Wallex's mid sat a median +0.94 % above Nobitex's mid, but its spread is wide, so the executable gap is usually negative.
+- Three `crossed=1` windows ($2.13) are feed races or stale books (26–35 s old) and are excluded; fresh, non-crossed windows total **$14.75 over 21 windows**.
+- Always `nobitex->wallex`: the trade drains TRX on Wallex and USDT on Nobitex. Reversing the direction would drain the other way; rebalancing is separate.
+- Caveat: 24.55 h is not the two weeks step 2 requires, and BTCUSDT raw data is not in the workspace, so its interim numbers above cannot be re-verified until it is recorded again.
+
 Already answered from v1, so they are not reopened: how often the raw gap is positive (rare), its median when positive (negative after fees), and whether one book being stale manufactures the small positives (it does not — they persist in rows where both books were under 2 s old). What v1 could not answer, and v2 is for: sub-second duration, real fillable size, and whether volatility events open wider gaps.
+
+### Latency budget and VPS (open, 2026-11-30)
+
+Three clocks matter: feed age at decision, order-ack RTT per venue, and cancel/hedge RTT. Our compute is microseconds; network and exchange queues dominate.
+
+- Feed age is local receive age and is not the same as exchange staleness: Wallex only pushes on change, so a silent book is normal. `crossed` and missing sides are the hard filters.
+- Wallex from this machine is intermittent: REST timed out roughly 1 in 3 calls and sockets sometimes went ~10 s without a push. That is a reliability problem as much as a latency one.
+- Nobitex documents that REST calls should originate from an Iranian IP.
+- Before buying anything: measure p50/p95/p99 TCP/HTTP RTT to `apiv2.nobitex.ir:443` and `api.wallex.ir:443`, WebSocket inter-arrival and reconnect counts, and (once keys exist) order-ack RTT — from home and from a trial Iranian VPS, for 24–48 h. A VPS helps jitter, uptime and order RTT; it cannot fix exchange-side push gaps. Do not target the 0.1 s flashes; the 8–57 s dislocation windows are the realistic target.
 
 ### Step 3 — Paper detector
 
@@ -194,10 +216,14 @@ Still no orders.
 
 - [ ] A long-running process that prints or logs a signal when the step 2 rule is true: which leg to buy, which to sell, price, size, net percent, book age.
 - [ ] Compare a day of signals with the CSV rules. The detector and the offline script must agree.
+- [ ] Capture-test harness (read-only, no keys): for each signal, log the book at T0 and T+100/250/500 ms; record how often the outlier bid survives, plus feed age and REST RTT. This decides whether a 1 s execution budget is realistic.
+- [ ] Paper executor with the same limit + timed-cancel + reconcile state machine; simulated fills at T+latency, one JSONL trace per signal.
+- [ ] One-shot mode: stop after exactly one simulated round trip and print the full trace (signal, both orders, fills, cancels, hedge, PnL).
 
 ### Step 4 — Execution design, on paper
 
 - [x] Inventory and order rules. Written below under “Agreed execution rules.”
+- [x] Order-type capability check (2026-11-30): neither venue supports IOC/FOK; the design is limit + timed cancel + reconcile (see “Order API capabilities”).
 - [ ] Maximum imbalance before the bot refuses a trade and asks for a rebalance.
 - [ ] Hard limits still open: max order size, max orders per hour, daily loss stop, kill switch.
 - [ ] Keys: trade permission only. Withdrawal permission stays off. Keys live outside the repo.
@@ -216,7 +242,7 @@ net = sell_bid * (1 - sell_fee) - buy_ask * (1 + buy_fee)
 
 Replace the Wallex fee with `GET /v1/account/fee` before this number is treated as final.
 
-**Orders.** Send a buy limit at the ask you measured and a sell limit at the bid you measured. Do not send a market order, and do not follow the price if the book moves. If both legs have not filled within a second or two, cancel whatever is still open.
+**Orders.** Send a buy limit at the ask you measured and a sell limit at the bid you measured. Do not send a market order, and do not follow the price if the book moves. If both legs have not filled within a second or two, cancel whatever is still open. Neither venue offers IOC/FOK; the cancel/status mechanics are in “Order API capabilities” below.
 
 **One leg fills, the other does not.** This is the usual way the trade loses money.
 
@@ -226,6 +252,31 @@ Replace the Wallex fee with `GET /v1/account/fee` before this number is treated 
 4. If the other exchange does not answer, undo the filled leg. That is the fallback. Undoing crosses that exchange’s own spread and pays its fee twice, so it is usually the larger loss.
 
 **Still open.** How far the balances may drift before a rebalance, and the daily loss stop. Rebalance is a separate slow transfer, not part of this trade.
+
+### Order API capabilities (verified 2026-11-30)
+
+Neither exchange offers IOC or FOK in its public API. The executor is therefore **limit at the measured touch + timed cancel + status reconcile**.
+
+| | Nobitex | Wallex |
+| --- | --- | --- |
+| Place | `POST /market/orders/add` | `POST /v1/account/orders` |
+| Types | `limit`, `market`, `stop_limit`, `stop_market` (+ OCO via `mode=oco`) | `LIMIT`, `MARKET`, `STOP_LIMIT`, `STOP_MARKET` |
+| IOC / FOK | none | none |
+| Cancel | `POST /market/orders/update-status` with `status=canceled`, `order` or `clientOrderId` | `DELETE /v1/account/orders/{client_id}` |
+| Status | `POST /market/orders/status` | `GET /v1/account/orders/{client_id}` |
+| Client ID | `clientOrderId`, ≤32, `[A-Za-z0-9-]`, unique among open orders | `client_id`, unique |
+| Rate limits | 300 placements / 10 min (shared with margin); 90 cancels / min; 300 status / min | 20 order requests / 10 s |
+
+Evidence: Nobitex's official OpenAPI (`apidocs.nobitex.ir/openapi/spot_trade.yaml`) has `execution: [limit, market, stop_limit, stop_market]`; a full-text search for IOC/FOK/timeInForce returns nothing. Wallex's `spot-create-order` and `spot-types` pages list the four types above and no time-in-force; no public OpenAPI spec exists to cross-check.
+
+Execution consequences:
+
+- A placement response is an **acceptance, not a fill**. Read the status: Nobitex `status` (`Active`, `Done`, `Inactive`, `Canceled`) plus `matchedAmount` / `unmatchedAmount`; Wallex `executedQty`, `active`, `origQty`.
+- A `Canceled` order can have `matchedAmount > 0`; cancel removes only the unfilled remainder.
+- A Nobitex cancel that loses a race returns **HTTP 200 with `status: failed`**; read the body. Status lookup by `clientOrderId` only covers open orders — keep the numeric `id` returned at placement.
+- Cancelling the other leg does not undo a fill. If one leg filled Q and the other filled R, hedge **Q − R** by completing the missing leg at the next price or unwinding, whichever is cheaper.
+- The limit price is the only protection against an order already in flight. Size to the visible touch depth to minimise the remainder. Do not cancel on the ack alone; allow ~150–300 ms for an in-flight fill, then cancel and reconcile.
+- Nobitex market orders accept an optional `price` that bounds the execution range; Wallex market orders auto-cancel if size exceeds depth or moves the last price 2 %. Both are fallbacks only; the roadmap still uses limits at measured prices.
 
 ### Step 5 — Read-only account check
 
@@ -238,6 +289,7 @@ Replace the Wallex fee with `GET /v1/account/fee` before this number is treated 
 Only after step 2 is “go” and step 3 matches the data.
 
 - [ ] Send both legs as limit orders at the recorded bid/ask, never as unbounded market orders, at the minimum size the exchanges allow.
+- [ ] One-shot minimum-size test only after the paper detector agrees: both legs concurrently, cancel unfilled remainders at the deadline, hedge any filled residual, full JSONL trace.
 - [ ] Run a handful of trades by hand-watching the log. Confirm fills, fees, and balances match the signal.
 - [ ] Only then raise the size cap toward the band chosen in step 2.
 
@@ -253,6 +305,7 @@ Only after step 2 is “go” and step 3 matches the data.
 - No withdrawal permission on any API key.
 - No secrets in the repository, in CSV files, or in logs.
 - A disconnected or stale book is “do nothing,” not “use the last price.”
+- A placement acknowledgement is not a fill. Only confirmed `matchedAmount` (Nobitex) / `executedQty` (Wallex) decides the hedge.
 - The fee table is an input. Changing it to manufacture a profit is not a result.
 
 ## Decision log
@@ -266,3 +319,7 @@ Only after step 2 is “go” and step 3 matches the data.
 | 2026-11-29 | 1 | Add BTCUSDT as a second candidate, recorded in parallel with TRXUSDT into per-symbol directories. Step 2 rule extended to a two-market comparison before any real v2 data existed. |
 | 2026-11-29 | 1 | Fees confirmed from the venues' public pages: both are 0.10% maker / 0.13% taker at base tier on USDT markets. Two-leg taker round trip is **0.26%**, superseding the 0.33% built on a Wallex API-example rate. Re-scored data: still zero qualifying windows (BTCUSDT and TRXUSDT); the binding constraint is now size, not spread. |
 | 2026-11-29 | 2 | At the operator's direction the $500 size floor is removed from the window definition (profit is the operative figure, size is an input to it) and the profit threshold becomes **$0.05**. Under this rule BTCUSDT qualifies on 4.4 h of data: ~16 windows/day, median 8.3 s, median $0.29 per window, ≈$8/day at perfect execution. The live-execution floor stays at 1 USDT until one-leg-fill losses are quantified. |
+| 2026-11-29 | 2 | TRXUSDT v2, 24.55 h, re-scored at 0.26 %: 39 windows, all `nobitex->wallex`; ~38/day, median 1.12 s, median $0.283, $25.54 total (~$25/day at perfect capture). Passes ≥3/day, fails the ≥2 s median-duration gate. Eight ≥$1 windows are 67 % of the money; the 13:52–13:58 Wallex bid dislocation is $11.59 of the total. The edge is a single detached Wallex bid, not a broad spread. The run's CSV columns were 0.33 %-scored; figures were re-scored from the ladders. |
+| 2026-11-30 | 4 | Order API check: neither Nobitex nor Wallex supports IOC/FOK. Execution design changes to limit at the measured touch + timed cancel + status reconcile. A placement ack is not a fill; a cancelled order may be partially filled; hedge the filled amount. No step-2 threshold changed. |
+| 2026-11-30 | 3 | Operator direction for the capture test: set aside the 3-windows/day gate and treat 1 s as the working execution budget. The formal qualification rule is unchanged until a dated amendment. Order of work: read-only latency/survival harness → paper executor → one minimum-size live round trip. The 1 USDT live execution floor still applies; testing sub-$1 windows needs its own dated entry. |
+| 2026-11-30 | 4 | Latency plan: measure RTT, WebSocket gaps and reconnect counts from home and a trial Iranian VPS for 24–48 h before buying anything; Nobitex expects an Iranian IP. A VPS addresses jitter, uptime and order RTT, not exchange-side push gaps. |
