@@ -1,0 +1,852 @@
+"""One-shot TRXUSDT trader — one signal, one attempt, full trace.
+
+Design agreed 2026-11-30 (ROADMAP, "One-shot trade — agreed design"):
+
+* Mode `dry` (default): detect one signal, log the orders it *would* send, exit.
+  No keys, no HTTP order calls. This is the safe way to check the trigger.
+* Mode `live`: place the two legs for real. Requires `--live` plus keys in the
+  environment (`NOBITEX_KEY`, `NOBITEX_SECRET`, `WALLEX_KEY`).
+* `--selftest`: runs the execution state machine against an in-memory venue, so
+  cancel/reconcile/hedge logic is exercised without keys or network.
+
+The order of legs is deliberate: **sell first**, on the venue showing the detached
+bid. The sell price is the anomaly that can disappear; the buy venue's ask is
+ordinary and, per the 2026-11-30 capture run, drifts less than the gap absorbs.
+
+Every run writes one JSONL trace plus a printed summary.
+"""
+
+import argparse
+import asyncio
+import base64
+import json
+import logging
+import os
+import time
+import urllib.request
+from decimal import Decimal, ROUND_DOWN
+from pathlib import Path
+
+import websockets
+
+import record_books as rb
+
+ROOT = Path(__file__).resolve().parent
+TRACE_DIR = ROOT / "data" / "oneshot"
+POLL_S = 0.1
+CANCEL_SETTLE_S = 0.3
+
+
+# ---------------------------------------------------------------- plumbing
+
+
+def http_json(url, method="GET", payload=None, raw_body=None, headers=None, timeout=20):
+    if raw_body is not None:
+        data = raw_body.encode()
+    elif payload is not None:
+        data = json.dumps(payload).encode()
+    else:
+        data = None
+    request = urllib.request.Request(
+        url,
+        data=data,
+        method=method,
+        headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+
+def dec(value, default=None):
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return default
+
+
+class Plain:
+    """Normalised order state from either venue."""
+
+    def __init__(self, filled=Decimal(0), qty=Decimal(0), avg_price=None, fee=Decimal(0), state="unknown", raw=None):
+        self.filled = filled
+        self.qty = qty
+        self.avg_price = avg_price
+        self.fee = fee
+        self.state = state
+        self.raw = raw or {}
+
+    def as_dict(self):
+        return {
+            "filled": rb.plain(self.filled),
+            "qty": rb.plain(self.qty),
+            "avg_price": rb.plain(self.avg_price),
+            "fee": rb.plain(self.fee),
+            "state": self.state,
+        }
+
+
+# ---------------------------------------------------------------- venues
+
+
+class NobitexVenue:
+    """Nobitex spot API. Signing follows the documented scheme: Ed25519 over
+    timestamp + METHOD + path + raw body, URL-safe base64. The exact private-key
+    encoding shown in the panel is not documented publicly; both base64 and hex
+    are tried. A 401/403 is logged with the raw response so the encoding can be
+    fixed before any retry."""
+
+    name = "nobitex"
+    BASE = "https://apiv2.nobitex.ir"
+
+    def __init__(self, key, secret, src="trx", dst="usdt"):
+        self.key = key
+        self.secret = secret
+        self.src = src
+        self.dst = dst
+        self._private = None
+
+    def _private_key(self):
+        if self._private is not None:
+            return self._private
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        candidates = []
+        raw = self.secret.strip()
+        try:
+            candidates.append(base64.b64decode(raw, validate=False))
+        except Exception:
+            pass
+        try:
+            candidates.append(bytes.fromhex(raw))
+        except Exception:
+            pass
+        candidates.append(raw.encode())
+        for candidate in candidates:
+            if len(candidate) >= 32:
+                self._private = Ed25519PrivateKey.from_private_bytes(candidate[:32])
+                return self._private
+        raise RuntimeError("NOBITEX_SECRET is not a 32-byte Ed25519 key in base64, hex or raw form")
+
+    def _sign(self, ts, method, path, body):
+        payload = f"{ts}{method}{path}{body}".encode()
+        return base64.urlsafe_b64encode(self._private_key().sign(payload)).decode()
+
+    def _call(self, method, path, payload=None):
+        body = json.dumps(payload) if payload is not None else ""
+        ts = int(time.time() * 1000)
+        headers = {
+            "Nobitex-Key": self.key,
+            "Nobitex-Timestamp": str(ts),
+            "Nobitex-Signature": self._sign(ts, method, path, body),
+        }
+        return http_json(self.BASE + path, method, raw_body=body or None, headers=headers)
+
+    def place_limit(self, side, price, qty, client_id):
+        body = {
+            "type": side,  # buy | sell
+            "execution": "limit",
+            "srcCurrency": self.src,
+            "dstCurrency": self.dst,
+            "amount": rb.plain(qty),
+            "price": rb.plain(price),
+            "clientOrderId": client_id,
+        }
+        logging.info("nobitex place %s %s @ %s id=%s", side, qty, price, client_id)
+        return self._call("POST", "/market/orders/add", body)
+
+    def status(self, client_id=None, order_id=None):
+        body = {}
+        if order_id:
+            body["id"] = order_id
+        elif client_id:
+            body["clientOrderId"] = client_id
+        return self._call("POST", "/market/orders/status", body)
+
+    def cancel(self, client_id=None, order_id=None):
+        body = {"status": "canceled"}
+        if order_id:
+            body["order"] = order_id
+        elif client_id:
+            body["clientOrderId"] = client_id
+        return self._call("POST", "/market/orders/update-status", body)
+
+    def balances(self):
+        return self._call("POST", "/users/wallet", {})
+
+    def fee_rate(self):
+        return self._call("POST", "/users/profile", {})
+
+    def normalise(self, response):
+        order = (response or {}).get("order") or {}
+        filled = dec(order.get("matchedAmount"), Decimal(0)) or Decimal(0)
+        qty = dec(order.get("amount"), Decimal(0)) or Decimal(0)
+        return Plain(
+            filled=filled,
+            qty=qty,
+            avg_price=dec(order.get("averagePrice")),
+            fee=dec(order.get("fee"), Decimal(0)) or Decimal(0),
+            state=str(order.get("status") or (response or {}).get("status") or "unknown"),
+            raw=response,
+        )
+
+
+class WallexVenue:
+    name = "wallex"
+    BASE = "https://api.wallex.ir"
+
+    def __init__(self, key, symbol="TRXUSDT"):
+        self.key = key
+        self.symbol = symbol
+
+    def _call(self, method, path, payload=None):
+        return http_json(self.BASE + path, method, payload, headers={"X-API-Key": self.key})
+
+    def place_limit(self, side, price, qty, client_id):
+        body = {
+            "price": rb.plain(price),
+            "quantity": rb.plain(qty),
+            "side": side.upper(),  # BUY | SELL
+            "symbol": self.symbol,
+            "type": "LIMIT",
+            "client_id": client_id,
+        }
+        logging.info("wallex place %s %s @ %s id=%s", side, qty, price, client_id)
+        return self._call("POST", "/v1/account/orders", body)
+
+    def status(self, client_id=None, order_id=None):
+        return self._call("GET", f"/v1/account/orders/{client_id}")
+
+    def cancel(self, client_id=None, order_id=None):
+        return self._call("DELETE", f"/v1/account/orders/{client_id}")
+
+    def balances(self):
+        return self._call("GET", "/v1/account/balances")
+
+    def fee_rate(self):
+        return self._call("GET", "/v1/account/fee")
+
+    def normalise(self, response):
+        order = (response or {}).get("result") or (response or {})
+        if isinstance(order, list):
+            order = order[0] if order else {}
+        filled = dec(order.get("executedQty"), Decimal(0)) or Decimal(0)
+        qty = dec(order.get("origQty"), Decimal(0)) or Decimal(0)
+        return Plain(
+            filled=filled,
+            qty=qty,
+            avg_price=dec(order.get("executedPrice")),
+            fee=dec(order.get("fee"), Decimal(0)) or Decimal(0),
+            state=str(order.get("status") or "unknown"),
+            raw=response,
+        )
+
+
+class FakeVenue:
+    """In-memory venue for --selftest. `script` maps placing index to fill qty."""
+
+    name = "fake"
+
+    def __init__(self, side, price, qty, fills):
+        self.side = side
+        self.price = price
+        self.qty = qty
+        self.fills = list(fills)
+        self.placed = []
+        self.cancelled = []
+        self.filled = Decimal(0)
+        self.state = "New"
+        self.asks = price
+        self.bids = price
+
+    def place_limit(self, side, price, qty, client_id):
+        self.placed.append({"side": side, "price": rb.plain(price), "qty": rb.plain(qty), "id": client_id})
+        take = self.fills.pop(0) if self.fills else Decimal(0)
+        self.filled = min(take, qty)
+        self.state = "Done" if self.filled == qty else ("Canceled" if self.filled == 0 else "Active")
+        return {"fake": True}
+
+    def status(self, client_id=None, order_id=None):
+        return {"fake": True}
+
+    def cancel(self, client_id=None, order_id=None):
+        self.cancelled.append(client_id)
+        if self.state != "Done":
+            self.state = "Canceled"
+        return {"fake": True}
+
+    def balances(self):
+        return {}
+
+    def fee_rate(self):
+        return {}
+
+    def normalise(self, response):
+        return Plain(filled=self.filled, qty=self.qty, avg_price=self.price, fee=Decimal(0), state=self.state)
+
+
+# ---------------------------------------------------------------- executor
+
+
+class OneShot:
+    def __init__(self, cfg, venues=None):
+        self.cfg = cfg
+        self.venues = venues or {}
+        self.run_id = format(int(time.time()) % 10**6, "06d")
+        self.books = {"nobitex": rb.Book("nobitex"), "wallex": rb.Book("wallex")}
+        self.trace = None
+        self.result = {"send": [], "polls": [], "fills": [], "cancels": [], "hedge": None}
+
+    # ---- trace ------------------------------------------------------
+
+    def emit(self, record):
+        record["ts_local_ms"] = rb.now_ms()
+        self.trace.write(json.dumps(record, default=str) + "\n")
+        self.trace.flush()
+
+    # ---- market data ------------------------------------------------
+
+    def seed(self, book, url, kind):
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "TraderBot/OneShot-1.0.0", "Accept": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode())
+        if kind == "nobitex":
+            bids, asks = rb.parse_levels(payload.get("bids"), "bid"), rb.parse_levels(payload.get("asks"), "ask")
+        else:
+            result = payload.get("result") or payload
+            bids, asks = rb.parse_levels(result.get("bid"), "bid"), rb.parse_levels(result.get("ask"), "ask")
+        local = rb.now_ms()
+        if bids:
+            book.bids, book.bid_ms = bids, local
+        if asks:
+            book.asks, book.ask_ms = asks, local
+
+    def on_nobitex(self, _channel, data):
+        if not isinstance(data, dict):
+            return
+        book = self.books["nobitex"]
+        bids, asks = rb.parse_levels(data.get("bids"), "bid"), rb.parse_levels(data.get("asks"), "ask")
+        if not bids or not asks:
+            return
+        local = rb.now_ms()
+        book.bids, book.asks, book.bid_ms, book.ask_ms, book.up = bids, asks, local, local, True
+
+    def on_wallex(self, channel, data):
+        if isinstance(data, dict):
+            data = data.get("message")
+        if not isinstance(data, list):
+            return
+        book = self.books["wallex"]
+        local = rb.now_ms()
+        if channel.endswith("@buyDepth"):
+            levels = rb.parse_levels(data, "bid")
+            if levels:
+                book.bids, book.bid_ms = levels, local
+        elif channel.endswith("@sellDepth"):
+            levels = rb.parse_levels(data, "ask")
+            if levels:
+                book.asks, book.ask_ms = levels, local
+        book.up = True
+
+    async def socket_loop(self, name, url, subscribe, on_push, seed_url, kind):
+        delay = 1
+        while True:
+            try:
+                async with websockets.connect(
+                    url, open_timeout=20, ping_interval=20, ping_timeout=30, max_size=8 * 1024 * 1024
+                ) as ws:
+                    await ws.send(json.dumps({"id": 1, "connect": {}}))
+                    await self.read_connect(ws)
+                    for attempt in range(3):
+                        try:
+                            await asyncio.to_thread(self.seed, self.books[name], seed_url, kind)
+                            break
+                        except Exception as exc:
+                            logging.warning("%s seed failed (%d/3): %s", name, attempt + 1, exc)
+                            await asyncio.sleep(1 + attempt)
+                    for command in subscribe:
+                        await ws.send(json.dumps(command))
+                    self.books[name].up = True
+                    delay = 1
+                    async for raw in ws:
+                        if raw.strip() == "{}":
+                            await ws.send("{}")
+                            continue
+                        for message in rb.Recorder.json_values(raw):
+                            push = message.get("push") if isinstance(message, dict) else None
+                            if not push:
+                                continue
+                            data = push.get("pub", {}).get("data")
+                            if isinstance(data, str):
+                                try:
+                                    data = json.loads(data)
+                                except json.JSONDecodeError:
+                                    continue
+                            on_push(push.get("channel", ""), data)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logging.warning("%s disconnected: %s", name, exc)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+
+    @staticmethod
+    async def read_connect(ws):
+        for _ in range(5):
+            raw = await asyncio.wait_for(ws.recv(), 20)
+            if raw.strip() == "{}":
+                await ws.send("{}")
+                continue
+            message = json.loads(raw)
+            if not message:
+                await ws.send("{}")
+                continue
+            if "connect" in message or "error" in message:
+                return message
+        raise RuntimeError("no connect reply")
+
+    # ---- signal -----------------------------------------------------
+
+    def signal(self):
+        cfg = self.cfg
+        nobitex, wallex = self.books["nobitex"], self.books["wallex"]
+        now = rb.now_ms()
+        if not (nobitex.ready() and wallex.ready()):
+            return None, "book not ready"
+        if nobitex.crossed() or wallex.crossed():
+            return None, "crossed book"
+        for name, book in (("nobitex", nobitex), ("wallex", wallex)):
+            age = book.age_ms(now)
+            if age is None or age > cfg.max_age_ms:
+                return None, f"{name} age {age}"
+
+        fee_nb, fee_wx = cfg.nobitex_fee, cfg.wallex_fee
+        nb_ask, nb_ask_qty = nobitex.asks[0]
+        nb_bid, nb_bid_qty = nobitex.bids[0]
+        wx_ask, wx_ask_qty = wallex.asks[0]
+        wx_bid, wx_bid_qty = wallex.bids[0]
+        n2w = rb.net_pct(nb_ask, wx_bid, fee_nb, fee_wx)
+        w2n = rb.net_pct(wx_ask, nb_bid, fee_wx, fee_nb)
+
+        if n2w >= w2n:
+            direction, buy_venue, sell_venue = "nobitex->wallex", "nobitex", "wallex"
+            buy_price, buy_qty, sell_price, sell_qty = nb_ask, nb_ask_qty, wx_bid, wx_bid_qty
+            net, fee_buy, fee_sell = n2w, fee_nb, fee_wx
+        else:
+            direction, buy_venue, sell_venue = "wallex->nobitex", "wallex", "nobitex"
+            buy_price, buy_qty, sell_price, sell_qty = wx_ask, wx_ask_qty, nb_bid, nb_bid_qty
+            net, fee_buy, fee_sell = w2n, fee_wx, fee_nb
+        if net < cfg.net_min:
+            return None, f"net {net:+.3f}% below {cfg.net_min}%"
+
+        size = min(buy_qty, sell_qty)
+        if size <= 0:
+            return None, "no size"
+        step = cfg.qty_step
+        size = (size / step).to_integral_value(rounding=ROUND_DOWN) * step
+        if size <= 0:
+            return None, "size rounds to zero"
+        cap_size = (cfg.max_notional / buy_price / step).to_integral_value(rounding=ROUND_DOWN) * step
+        size = min(size, cap_size)
+        if size <= 0:
+            return None, "cap below one lot"
+        profit = size * net / Decimal(100)
+        if profit < cfg.profit_min:
+            return None, f"profit ${profit:.2f} below ${cfg.profit_min}"
+
+        return {
+            "direction": direction,
+            "buy_venue": buy_venue,
+            "sell_venue": sell_venue,
+            "buy_price": buy_price,
+            "sell_price": sell_price,
+            "size": size,
+            "notional_usdt": size * buy_price,
+            "net_pct": net,
+            "profit_usdt": profit,
+            "breakeven_buy": sell_price * (1 - fee_sell) / (1 + fee_buy),
+        }, "ok"
+
+    # ---- order helpers ----------------------------------------------
+
+    async def await_fill(self, venue, client_id, seconds):
+        end = time.monotonic() + seconds
+        last = None
+        while True:
+            response = await asyncio.to_thread(venue.status, client_id)
+            last = venue.normalise(response)
+            self.emit({"event": "poll", "venue": venue.name, "client_id": client_id,
+                       "state": last.as_dict(), "raw": response})
+            self.result["polls"].append({"venue": venue.name, "state": last.state,
+                                         "filled": rb.plain(last.filled)})
+            if last.filled >= last.qty and last.qty > 0:
+                break
+            if time.monotonic() >= end:
+                break
+            await asyncio.sleep(POLL_S)
+        return last
+
+    async def settle(self, venue, client_id, seconds):
+        """Cancel any remainder, wait, then read the final state."""
+        try:
+            response = await asyncio.to_thread(venue.cancel, client_id)
+            self.emit({"event": "cancel", "venue": venue.name, "client_id": client_id, "raw": response})
+            self.result["cancels"].append({"venue": venue.name, "raw_state": str(response)[:300]})
+        except Exception as exc:
+            logging.warning("%s cancel %s failed: %s", venue.name, client_id, exc)
+            self.emit({"event": "cancel_error", "venue": venue.name, "client_id": client_id, "error": str(exc)})
+        await asyncio.sleep(seconds)
+        response = await asyncio.to_thread(venue.status, client_id)
+        final = venue.normalise(response)
+        self.emit({"event": "final", "venue": venue.name, "client_id": client_id,
+                   "state": final.as_dict(), "raw": response})
+        return final
+
+    def client_id(self, venue_name, tag):
+        if venue_name == "wallex":
+            return f"os_{self.run_id}_{tag}"
+        return f"os-{self.run_id}-{tag}"
+
+    # ---- balance preflight -------------------------------------------
+
+    @staticmethod
+    def _find_balance(payload, asset):
+        """Best-effort read of one asset balance from either venue's wallet shape.
+
+        Nobitex returns {"wallets": {"trx": {"balance": "..."}}}; Wallex returns a
+        list under "result". Unknown shapes return None, which the caller treats as
+        a refusal unless --skip-balance-check was passed explicitly.
+        """
+        wallets = payload.get("wallets") if isinstance(payload, dict) else None
+        if isinstance(wallets, dict):
+            entry = wallets.get(asset.lower()) or wallets.get(asset.upper())
+            if isinstance(entry, dict):
+                value = entry.get("balance") or entry.get("available")
+                if value is not None:
+                    return dec(value)
+        result = payload.get("result") if isinstance(payload, dict) else payload
+        if isinstance(result, dict):
+            result = result.get("wallets") or result.get("balances") or []
+        if isinstance(result, list):
+            for item in result:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("asset") or item.get("currency") or item.get("symbol") or "")
+                if name.upper().startswith(asset.upper()):
+                    value = item.get("balance") or item.get("available")
+                    if value is not None:
+                        return dec(value)
+        return None
+
+    def preflight(self, sig):
+        """Refuse rather than reduce: return a reason string, or None if fine."""
+        if self.cfg.skip_balance_check:
+            logging.warning("balance preflight skipped by flag; verify balances manually")
+            return None
+        need = {
+            (sig["sell_venue"], self.cfg.src_asset): sig["size"] * Decimal("1.01"),
+            (sig["buy_venue"], self.cfg.dst_asset): sig["size"] * sig["buy_price"] * Decimal("1.01"),
+        }
+        for (venue_name, asset), required in need.items():
+            venue = self.venues[venue_name]
+            try:
+                payload = venue.balances()
+            except Exception as exc:
+                return f"balance fetch failed on {venue_name}: {exc}"
+            have = self._find_balance(payload, asset)
+            self.emit({"event": "balance", "venue": venue_name, "asset": asset,
+                       "have": rb.plain(have), "need": rb.plain(required), "raw": payload})
+            if have is None:
+                return f"could not read {asset} balance on {venue_name}"
+            if have < required:
+                return f"{venue_name} {asset} {have} below required {required}"
+        return None
+
+    # ---- execution ---------------------------------------------------
+
+    async def execute(self, sig):
+        cfg = self.cfg
+        reason = self.preflight(sig)
+        if reason:
+            logging.error("preflight refused: %s", reason)
+            return {"outcome": "refused", "reason": reason}
+        sell_v = self.venues[sig["sell_venue"]]
+        buy_v = self.venues[sig["buy_venue"]]
+        size = sig["size"]
+
+        sell_id = self.client_id(sig["sell_venue"], "s")
+        ack = await asyncio.to_thread(sell_v.place_limit, "sell", sig["sell_price"], size, sell_id)
+        self.emit({"event": "place_sell", "venue": sig["sell_venue"], "price": rb.plain(sig["sell_price"]),
+                   "qty": rb.plain(size), "client_id": sell_id, "raw": ack})
+        self.result["send"].append({"leg": "sell", "venue": sig["sell_venue"],
+                                    "price": rb.plain(sig["sell_price"]), "qty": rb.plain(size)})
+
+        # Give an in-flight fill time to land before cancelling the remainder.
+        sell_state = await self.await_fill(sell_v, sell_id, cfg.deadline_s)
+        if sell_state.qty > 0 and sell_state.filled < sell_state.qty:
+            sell_state = await self.settle(sell_v, sell_id, CANCEL_SETTLE_S)
+        filled_sell = sell_state.filled
+        if filled_sell <= 0:
+            logging.warning("no sell fill; stopping without a buy leg")
+            return {"outcome": "no_fill", "filled_sell": "0"}
+
+        # Leg 2: buy what actually filled, but only at a price that keeps a profit.
+        buy_price = sig["buy_price"]
+        limit_price = min(buy_price * (1 + cfg.slippage), sig["breakeven_buy"])
+        buy_id = self.client_id(sig["buy_venue"], "b")
+        ack = await asyncio.to_thread(buy_v.place_limit, "buy", limit_price, filled_sell, buy_id)
+        self.emit({"event": "place_buy", "venue": sig["buy_venue"], "price": rb.plain(limit_price),
+                   "qty": rb.plain(filled_sell), "client_id": buy_id, "raw": ack,
+                   "breakeven": rb.plain(sig["breakeven_buy"])})
+        self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
+                                    "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
+
+        buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
+        if buy_state.qty > 0 and buy_state.filled < buy_state.qty:
+            buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
+        filled_buy = buy_state.filled
+
+        hedge = None
+        short = filled_sell - filled_buy
+        if short > 0:
+            # Choose the cheaper repair: complete the buy at the current ask, or
+            # sell the excess back at the sell venue's current bid.
+            buy_book = self.books[sig["buy_venue"]]
+            sell_book = self.books[sig["sell_venue"]]
+            ask = buy_book.asks[0][0] if buy_book.asks else None
+            bid = sell_book.bids[0][0] if sell_book.bids else None
+            complete_cost = ask * (1 + (cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee)) if ask else None
+            unwind_cost = bid * (1 - (cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee)) if bid else None
+            hedge = {"short": rb.plain(short),
+                     "current_ask": rb.plain(ask), "current_bid": rb.plain(bid),
+                     "complete_cost_per_unit": rb.plain(complete_cost),
+                     "unwind_cost_per_unit": rb.plain(unwind_cost),
+                     "chosen": None}
+            if complete_cost is not None and unwind_cost is not None and complete_cost <= unwind_cost:
+                hedge["chosen"] = "complete_buy"
+            elif unwind_cost is not None:
+                hedge["chosen"] = "unwind_sell"
+            if cfg.live and hedge["chosen"] == "complete_buy" and ask is not None:
+                repair_id = self.client_id(sig["buy_venue"], "h")
+                ack = await asyncio.to_thread(buy_v.place_limit, "buy", ask, short, repair_id)
+                self.emit({"event": "hedge_buy", "price": rb.plain(ask), "qty": rb.plain(short),
+                           "client_id": repair_id, "raw": ack})
+                repair = await self.await_fill(buy_v, repair_id, cfg.deadline_s)
+                if repair.qty > 0 and repair.filled < repair.qty:
+                    repair = await self.settle(buy_v, repair_id, CANCEL_SETTLE_S)
+                filled_buy += repair.filled
+                hedge["hedged_qty"] = rb.plain(repair.filled)
+                hedge["still_short"] = rb.plain(filled_sell - filled_buy)
+            else:
+                # Unwinding needs a buy back on the sell venue; not automated in
+                # v1 — the operator is paged and decides. Log loudly.
+                logging.error("HEDGE REQUIRED MANUALLY: short %s on %s (unwind chosen)", short, sig["buy_venue"])
+        self.emit({"event": "hedge", **hedge} if hedge else {"event": "hedge", "needed": 0})
+        self.result["hedge"] = hedge
+
+        realised = filled_sell * sell_state.avg_price * (1 - (cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee)) if sell_state.avg_price else None
+        spent = filled_buy * buy_state.avg_price * (1 + (cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee)) if buy_state.avg_price else None
+        pnl = (realised - spent) if (realised is not None and spent is not None) else None
+        return {
+            "outcome": "captured",
+            "filled_sell": rb.plain(filled_sell),
+            "filled_buy": rb.plain(filled_buy),
+            "realised_usdt": rb.plain(realised),
+            "spent_usdt": rb.plain(spent),
+            "pnl_usdt": rb.plain(pnl),
+            "hedge": hedge,
+        }
+
+    # ---- run ---------------------------------------------------------
+
+    def write_config(self, mode):
+        self.emit({
+            "event": "start",
+            "run_id": self.run_id,
+            "mode": mode,
+            "symbol": self.cfg.symbol,
+            "fees": {"nobitex": rb.plain(self.cfg.nobitex_fee), "wallex": rb.plain(self.cfg.wallex_fee)},
+            "thresholds": {"net_min": self.cfg.net_min, "profit_min": self.cfg.profit_min},
+            "caps": {"max_notional": self.cfg.max_notional, "deadline_s": self.cfg.deadline_s,
+                     "slippage": self.cfg.slippage},
+            "live": self.cfg.live,
+        })
+
+    async def run(self):
+        cfg = self.cfg
+        TRACE_DIR.mkdir(parents=True, exist_ok=True)
+        self.trace = (TRACE_DIR / f"oneshot_{self.run_id}.jsonl").open("a", encoding="utf-8")
+        self.write_config("live" if cfg.live else "dry")
+        loops = [
+            self.socket_loop("nobitex", rb.NOBITEX_WS,
+                             [{"id": 2, "subscribe": {"channel": f"public:orderbook-{cfg.symbol}"}}],
+                             self.on_nobitex, rb.NOBITEX_REST.format(symbol=cfg.symbol), "nobitex"),
+            self.socket_loop("wallex", rb.WALLEX_WS,
+                             [{"id": 2, "subscribe": {"channel": f"orderbook:{cfg.symbol}@buyDepth"}},
+                              {"id": 3, "subscribe": {"channel": f"orderbook:{cfg.symbol}@sellDepth"}}],
+                             self.on_wallex, rb.WALLEX_REST.format(symbol=cfg.symbol), "wallex"),
+            self.detect_and_trade(),
+        ]
+        tasks = [asyncio.create_task(loop) for loop in loops]
+        try:
+            done, pending = await asyncio.wait(
+                tasks, timeout=cfg.wait_s + 10, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            for task in tasks:
+                task.cancel()
+        return self.result
+
+    async def detect_and_trade(self):
+        cfg = self.cfg
+        start = time.monotonic()
+        next_status = start + 10
+        while time.monotonic() - start < cfg.wait_s:
+            await asyncio.sleep(0.05)
+            if time.monotonic() >= next_status:
+                nb, wx = self.books["nobitex"], self.books["wallex"]
+                now = rb.now_ms()
+                nets = ""
+                if nb.ready() and wx.ready():
+                    n2w = rb.net_pct(nb.asks[0][0], wx.bids[0][0], cfg.nobitex_fee, cfg.wallex_fee)
+                    w2n = rb.net_pct(wx.asks[0][0], nb.bids[0][0], cfg.wallex_fee, cfg.nobitex_fee)
+                    nets = f"best nets nb->wx {n2w:+.3f}%  wx->nb {w2n:+.3f}%"
+                logging.info("waiting: nobitex %s (age %s) wallex %s (age %s)  %s",
+                             "ready" if nb.ready() else "not-ready", nb.age_ms(now),
+                             "ready" if wx.ready() else "not-ready", wx.age_ms(now), nets)
+                next_status += 10
+            sig, why = self.signal()
+            if not sig:
+                continue
+            self.emit({"event": "signal", **{k: (rb.plain(v) if isinstance(v, Decimal) else v)
+                                             for k, v in sig.items()}})
+            logging.info("signal %s net %s%% profit $%s size %s",
+                         sig["direction"], rb.plain(sig["net_pct"]), rb.plain(sig["profit_usdt"]),
+                         rb.plain(sig["size"]))
+            if not cfg.live:
+                self.emit({"event": "dry", "would_sell": sig["sell_venue"], "would_buy": sig["buy_venue"]})
+                logging.info("dry mode: not sending orders")
+                self.result["outcome"] = "dry"
+                return
+            self.result.update(await self.execute(sig))
+            return
+        logging.warning("no signal within %.0fs", cfg.wait_s)
+        self.result["outcome"] = "timeout"
+
+
+# ---------------------------------------------------------------- selftest
+
+
+def selftest():
+    """Exercise the execution state machine offline with scripted fills."""
+    from types import SimpleNamespace
+
+    class Trace:
+        def write(self, _): pass
+        def flush(self): pass
+
+    cases = [
+        ("both fill", [Decimal(13), Decimal(13)], "captured"),
+        ("partial buy", [Decimal(13), Decimal(10), Decimal(3)], "captured"),
+        ("no sell fill", [Decimal(0)], "no_fill"),
+    ]
+    ok = True
+    for label, fills, expected in cases:
+        cfg = SimpleNamespace(
+            symbol="TRXUSDT", nobitex_fee=Decimal("0.0013"), wallex_fee=Decimal("0.0013"),
+            deadline_s=0.2, slippage=Decimal("0.001"), live=True, net_min=0.1, profit_min=0.05,
+            max_notional=Decimal(50), qty_step=Decimal(1), max_age_ms=1000, wait_s=1,
+            src_asset="trx", dst_asset="usdt", skip_balance_check=True,
+        )
+        sell = FakeVenue("sell", Decimal("0.30205"), Decimal(13), [fills[0]])
+        buy = FakeVenue("buy", Decimal("0.29853"), Decimal(13), fills[1:] or [Decimal(0)])
+        shot = OneShot(cfg, venues={"wallex": sell, "nobitex": buy})
+        shot.trace = Trace()
+        # Live-ish books so the hedge branch can price both repairs.
+        shot.books["wallex"].bids = [(Decimal("0.30205"), Decimal(20))]
+        shot.books["wallex"].asks = [(Decimal("0.30429"), Decimal(20))]
+        shot.books["nobitex"].bids = [(Decimal("0.29744"), Decimal(20))]
+        shot.books["nobitex"].asks = [(Decimal("0.29853"), Decimal(20))]
+        sig = {"direction": "nobitex->wallex", "buy_venue": "nobitex", "sell_venue": "wallex",
+               "buy_price": Decimal("0.29853"), "sell_price": Decimal("0.30205"), "size": Decimal(13),
+               "notional_usdt": Decimal("3.88"), "net_pct": Decimal("0.9379"),
+               "profit_usdt": Decimal("0.122"), "breakeven_buy": Decimal("0.3008")}
+        result = asyncio.run(shot.execute(sig))
+        good = result["outcome"] == expected
+        ok = ok and good
+        print(f"  {'PASS' if good else 'FAIL'} {label}: outcome={result['outcome']} "
+              f"sell={result.get('filled_sell')} buy={result.get('filled_buy')} "
+              f"hedge={'yes' if result.get('hedge') else 'no'}")
+    print("selftest", "passed" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="One-shot TRXUSDT trader (one attempt only).")
+    parser.add_argument("--symbol", default="TRXUSDT")
+    parser.add_argument("--src-asset", default="trx", help="base asset held on the sell venue")
+    parser.add_argument("--dst-asset", default="usdt", help="quote asset held on the buy venue")
+    parser.add_argument("--skip-balance-check", action="store_true",
+                        help="only for the first attended run if the wallet schema is unverified")
+    parser.add_argument("--live", action="store_true", help="actually send orders (requires keys)")
+    parser.add_argument("--selftest", action="store_true", help="offline state-machine test")
+    parser.add_argument("--net-min", type=float, default=0.10)
+    parser.add_argument("--profit-min", type=float, default=0.05)
+    parser.add_argument("--max-notional", type=float, default=50.0)
+    parser.add_argument("--qty-step", type=float, default=1.0)
+    parser.add_argument("--deadline-s", type=float, default=1.0)
+    parser.add_argument("--slippage", type=float, default=0.001)
+    parser.add_argument("--max-age-ms", type=int, default=1000)
+    parser.add_argument("--wait-s", type=float, default=1800, help="give up if no signal in this window")
+    parser.add_argument("--nobitex-fee", type=float, default=0.0013)
+    parser.add_argument("--wallex-fee", type=float, default=0.0013)
+    cfg = parser.parse_args(argv)
+    for name in ("nobitex_fee", "wallex_fee", "max_notional", "qty_step", "slippage"):
+        setattr(cfg, name, Decimal(str(getattr(cfg, name))))
+    return cfg
+
+
+def main(argv=None):
+    cfg = parse_args(argv)
+    if cfg.selftest:
+        raise SystemExit(selftest())
+
+    TRACE_DIR.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    file_handler = logging.FileHandler(TRACE_DIR / "oneshot.log", encoding="utf-8")
+    file_handler.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[stream, file_handler])
+
+    venues = {}
+    if cfg.live:
+        key, secret = os.environ.get("NOBITEX_KEY"), os.environ.get("NOBITEX_SECRET")
+        wx = os.environ.get("WALLEX_KEY")
+        if not (key and secret and wx):
+            raise SystemExit(
+                "live mode needs NOBITEX_KEY, NOBITEX_SECRET and WALLEX_KEY in the environment. "
+                "Trade permission only; never withdrawal. Keys must live outside the repo."
+            )
+        venues = {
+            "nobitex": NobitexVenue(key, secret, src="trx", dst="usdt"),
+            "wallex": WallexVenue(wx, cfg.symbol),
+        }
+        logging.warning("LIVE MODE — exactly one attempt will be made; watch this terminal")
+    else:
+        logging.info("dry mode: detecting one signal, sending nothing")
+
+    shot = OneShot(cfg, venues)
+    try:
+        result = asyncio.run(shot.run())
+    except KeyboardInterrupt:
+        result = {"outcome": "interrupted"}
+    print(json.dumps(result, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

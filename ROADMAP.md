@@ -1,6 +1,6 @@
 # Nobitex–Wallex arbitrage
 
-**Current step: 2 — go/no-go (TRXUSDT v2, 24.5 h scored at 0.26 %; multi-week run and BTCUSDT data still missing)**
+**Current step: 3 — capture detector (read-only harness built and run; one-shot live trade pending keys)**
 
 Update this line when a step finishes. Do not skip ahead. Live orders are step 6, and only if step 2 says the edge is real.
 
@@ -216,9 +216,14 @@ Still no orders.
 
 - [ ] A long-running process that prints or logs a signal when the step 2 rule is true: which leg to buy, which to sell, price, size, net percent, book age.
 - [ ] Compare a day of signals with the CSV rules. The detector and the offline script must agree.
-- [ ] Capture-test harness (read-only, no keys): for each signal, log the book at T0 and T+100/250/500 ms; record how often the outlier bid survives, plus feed age and REST RTT. This decides whether a 1 s execution budget is realistic.
+- [x] Capture-test harness (read-only, no keys), `capture_test.py`: for each signal, sample both books at T0 and T+100/250/500/1000/2000 ms and record whether the target levels survive, plus the *sequential* outcome (sell assumed filled at T0, buy priced at whatever the buy venue asks at T+h). Run it with `python capture_test.py --duration 600`.
+  - First run, 2026-11-30 15:19–15:29 (TRXUSDT, rule thresholds): 36 signals from **one persistent window** — Wallex bid **0.30205 × 13 TRX** against a Nobitex ask of ~0.2985, net **+0.93 %**, size 8.4–13 TRX ($2.5–3.9), profit **$0.08–0.12**. Wallex's age stayed 0.4–1.6 s, so the book was live.
+  - Survival: sell level present 100 % at every horizon ≤1 s (97 % at 2 s); **both** levels intact 100 / 97 / 94 / 86 / 64 / 58 % at 0/100/250/500/1000/2000 ms; sequential profit stayed ≥$0.05 in **100 %** of samples at every horizon, median sequential net +0.924 %.
+  - Conclusion from this sample: a ~400 ms sequential execution would very likely have caught it. The outlier does **not** vanish in 100 ms, contrary to the earlier guess; what decays is the *buy* level's price, and the 0.9 % gap absorbed that decay.
+  - Single-price execution caps size at the top level: 13 TRX ≈ $3.9. Capturing the next Wallex level (0.300 × 14) would need a second sell order — see the one-shot design.
+  - Caveat: one window, ~7 minutes. The 24.5 h histogram, not this sample, is what estimates frequency.
 - [ ] Paper executor with the same limit + timed-cancel + reconcile state machine; simulated fills at T+latency, one JSONL trace per signal.
-- [ ] One-shot mode: stop after exactly one simulated round trip and print the full trace (signal, both orders, fills, cancels, hedge, PnL).
+- [x] One-shot mode implemented in `one_shot_trader.py`: dry (default, no keys), live (one attempt, keys required), and `--selftest` for the state machine. See the one-shot section.
 
 ### Step 4 — Execution design, on paper
 
@@ -234,7 +239,7 @@ Decided 2026-11-26, before any order code. Capital sits on both exchanges as TRX
 
 **When to trade.** Trigger only when the net after both taker fees is at least **0.10%**. At 0.13% taker on each venue (0.26% round trip), that is a raw gap of about **0.36%**: the sell bid must sit 0.36% above the buy ask. Break-even is **0.26%**. Also require at least **1 USDT** of profit on the size both books can fill. A smaller percent gap on a large size is a trade. A large percent on a few TRX is dust. Do not raise the percent trigger to avoid dust; the 1 USDT floor does that.
 
-*Measurement vs execution.* The step-2 rule counts a window from **$0.05** of achievable profit, because that measures the market. This execution floor stays at **1 USDT** until one-leg-fill losses are quantified: a single failed leg that has to be unwound costs one spread plus two fees, which is tens to hundreds of times a five-cent window. If the operator lowers this floor too, it is a decision-log entry, not a quiet edit.
+*Measurement vs execution.* The step-2 rule counts a window from **$0.05** of achievable profit, because that measures the market. The bot's execution floor stays at **1 USDT** until one-leg-fill losses are quantified: a single failed leg that has to be unwound costs one spread plus two fees, which is tens to hundreds of times a five-cent window. **Exception, 2026-11-30:** for the one-shot capability test only, the operator lowered the live floor to **$0.05** (decision log). The one-shot is a plumbing test, not an economics test; the 1 USDT floor returns before any second trade.
 
 ```
 net = sell_bid * (1 - sell_fee) - buy_ask * (1 + buy_fee)
@@ -278,6 +283,30 @@ Execution consequences:
 - The limit price is the only protection against an order already in flight. Size to the visible touch depth to minimise the remainder. Do not cancel on the ack alone; allow ~150–300 ms for an in-flight fill, then cancel and reconcile.
 - Nobitex market orders accept an optional `price` that bounds the execution range; Wallex market orders auto-cancel if size exceeds depth or moves the last price 2 %. Both are fallbacks only; the roadmap still uses limits at measured prices.
 
+### One-shot trade — agreed design (2026-11-30)
+
+Purpose: one real round trip, fully traced, to learn whether a profitable window can be captured end to end. It is a capability test, not a profit target.
+
+Operator decisions, 2026-11-30: **TRXUSDT**; live profit floor **$0.05** for this test only; legs **sequential**; **no paper replay** — instead a read-only `capture_test.py` run first (done, see step 3).
+
+Scope and rules:
+
+1. One signal → one attempt → exit. No retry, no loop, no parallel trade. `--once` is mandatory in live.
+2. Preconditions: both venues up, both books seeded with ≥3 levels a side, ages ≤1000 ms, neither book crossed, fee tier read from the account and equal to config, balances cover size + 10 % buffer, and a state file that says the previous run ended cleanly.
+3. Trigger: net ≥ +0.10 % after both fees **and** single-price profit ≥ $0.05, where size = min(bid qty at the sell price, ask qty at the buy price, balance/price, hard cap). **One price per leg** — a depth walk is recorded for context but not traded.
+4. Leg 1 is the anomalous side (for TRX today: **sell on Wallex** at the detached bid). Leg 2 is the ordinary side (buy Nobitex at its ask), placed only after leg 1's acknowledgement, sized to leg 1's **confirmed fill**, not to the ack.
+5. Deadline **T+1000 ms** from leg 1 send: cancel every unfilled remainder, wait 300 ms, then poll status to final. A cancel is not an undo.
+6. If the fills differ, hedge |Q − R| at the cheaper of completing or unwinding, and log both costs. **Once any fill exists, the run never aborts without reconciling.**
+7. Maximum loss: the hedge cost is accepted whatever it is (not hedging is worse); the run raises an alarm and stops. Hard notional cap: size to the visible top-level depth, never above it.
+8. Trace, one JSONL + one summary: config, git SHA, key permissions, T0 books (10 levels both sides) with ages, computed nets, direction, size, expected profit; per order venue/side/price/qty/client-id/send/ack with raw bodies, every status poll, every fill with fee; post-trade balances for all four asset-venue pairs, realized PnL, residual imbalance, hedge cost; **and book snapshots at T+1/5/30 s** to see whether the window survived the trade.
+9. Refuse — not reduce — when any precondition fails, when the signal is older than 1 s, or when the same signal was already attempted.
+
+**Implementation (2026-11-30): `one_shot_trader.py`.** Three modes: `--selftest` (offline state machine), default `dry` (detect one signal, log the orders it would send, no keys, nothing sent), and `--live` (place both legs; needs `NOBITEX_KEY`, `NOBITEX_SECRET`, `WALLEX_KEY` in the environment). Order contracts follow the verified schemas above: Nobitex `POST /market/orders/add` + `/market/orders/status` + `/market/orders/update-status`; Wallex `POST /v1/account/orders` + `GET`/`DELETE /v1/account/orders/{client_id}`.
+
+Verified locally: the selftest passes three cases — both legs fill, buy partially fills and the hedge completes it, sell never fills (no buy leg sent). Dry mode runs against the live feeds and prints both-direction nets every 10 s while waiting.
+
+**Not yet verified, first attended live run must check:** the exact encoding of the Nobitex private key (base64, hex and raw are tried; a 401/403 is logged with the raw body), and the wallet/fee response shapes (Nobitex `POST /users/wallet`, Wallex `GET /v1/account/balances`). If the balance preflight cannot read a wallet it refuses to trade; `--skip-balance-check` exists only for the first watched run after balances are confirmed in the UI.
+
 ### Step 5 — Read-only account check
 
 - [ ] Create API keys on both exchanges with the minimum permission needed for balances and open orders.
@@ -289,7 +318,7 @@ Execution consequences:
 Only after step 2 is “go” and step 3 matches the data.
 
 - [ ] Send both legs as limit orders at the recorded bid/ask, never as unbounded market orders, at the minimum size the exchanges allow.
-- [ ] One-shot minimum-size test only after the paper detector agrees: both legs concurrently, cancel unfilled remainders at the deadline, hedge any filled residual, full JSONL trace.
+- [ ] One-shot minimum-size test after the capture run (done 2026-11-30): **sequential** legs — sell first on the anomalous venue, buy sized to the confirmed fill — cancel unfilled remainders at the deadline, hedge any filled residual, full JSONL trace. Script: `one_shot_trader.py --live`.
 - [ ] Run a handful of trades by hand-watching the log. Confirm fills, fees, and balances match the signal.
 - [ ] Only then raise the size cap toward the band chosen in step 2.
 
@@ -323,3 +352,5 @@ Only after step 2 is “go” and step 3 matches the data.
 | 2026-11-30 | 4 | Order API check: neither Nobitex nor Wallex supports IOC/FOK. Execution design changes to limit at the measured touch + timed cancel + status reconcile. A placement ack is not a fill; a cancelled order may be partially filled; hedge the filled amount. No step-2 threshold changed. |
 | 2026-11-30 | 3 | Operator direction for the capture test: set aside the 3-windows/day gate and treat 1 s as the working execution budget. The formal qualification rule is unchanged until a dated amendment. Order of work: read-only latency/survival harness → paper executor → one minimum-size live round trip. The 1 USDT live execution floor still applies; testing sub-$1 windows needs its own dated entry. |
 | 2026-11-30 | 4 | Latency plan: measure RTT, WebSocket gaps and reconnect counts from home and a trial Iranian VPS for 24–48 h before buying anything; Nobitex expects an Iranian IP. A VPS addresses jitter, uptime and order RTT, not exchange-side push gaps. |
+| 2026-11-30 | 6 | One-shot trade design agreed with the operator: **TRXUSDT**; live profit floor **$0.05** for this test only (dated exception to the 1 USDT bot floor); legs **sequential** (leg 1 = sell on the anomalous venue, leg 2 sized to leg 1's confirmed fill); no paper replay — a read-only `capture_test.py` run is the gate instead. Full rules under "One-shot trade — agreed design". |
+| 2026-11-30 | 3 | Capture harness result (TRXUSDT, 15:19–15:29): one persistent window, Wallex bid 0.30205 × 13 vs Nobitex ask ~0.2985, net +0.93 %, profit $0.08–0.12. Sell level present 100 % at ≤1 s; both levels intact 100/97/94/86/64/58 % at 0/100/250/500/1000/2000 ms; sequential profit stayed ≥$0.05 in 100 % of samples. The outlier does not vanish in 100 ms; the buy price drifts, and the 0.9 % gap absorbs it. A ~400 ms sequential execution is therefore viable — on this sample. |

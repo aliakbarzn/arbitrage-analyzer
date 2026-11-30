@@ -6,3 +6,9 @@ venv/
 
 # v2 recordings: ~50 MB/day, archive outside the repo instead of committing
 data/v2/
+
+# capture-test traces: regenerable, keep out of git
+data/capture/
+
+# one-shot trader traces: regenerable
+data/oneshot/
