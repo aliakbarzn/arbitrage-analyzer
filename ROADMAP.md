@@ -227,85 +227,23 @@ Still no orders.
 
 ### Step 4 — Execution design, on paper
 
-- [x] Inventory and order rules. Written below under “Agreed execution rules.”
-- [x] Order-type capability check (2026-11-30): neither venue supports IOC/FOK; the design is limit + timed cancel + reconcile (see “Order API capabilities”).
+- [x] Inventory and order rules. Kept in the private `arbitrage-bot` repo (see “Execution design”).
+- [x] Order-type capability check (2026-11-30): neither venue supports IOC/FOK; the design is limit + timed cancel + reconcile. Written up in the private repo.
 - [ ] Maximum imbalance before the bot refuses a trade and asks for a rebalance.
 - [ ] Hard limits still open: max order size, max orders per hour, daily loss stop, kill switch.
 - [ ] Keys: trade permission only. Withdrawal permission stays off. Keys live outside the repo.
 
-## Agreed execution rules
+## Execution design
 
-Decided 2026-11-26, before any order code. Capital sits on both exchanges as TRX and USDT. The trade buys the ask on the cheap book and sells the bid on the expensive book. Nothing is withdrawn for the trade itself.
+The order rules, the order-API capability table and the one-shot execution
+design moved to the **private** `arbitrage-bot` repo (2026-11-30). Kept out of
+this public file on purpose: the strategy and order handling are not part of the
+market-data publication.
 
-**When to trade.** Trigger only when the net after both taker fees is at least **0.10%**. At 0.13% taker on each venue (0.26% round trip), that is a raw gap of about **0.36%**: the sell bid must sit 0.36% above the buy ask. Break-even is **0.26%**. Also require at least **1 USDT** of profit on the size both books can fill. A smaller percent gap on a large size is a trade. A large percent on a few TRX is dust. Do not raise the percent trigger to avoid dust; the 1 USDT floor does that.
-
-*Measurement vs execution.* The step-2 rule counts a window from **$0.05** of achievable profit, because that measures the market. The bot's execution floor stays at **1 USDT** until one-leg-fill losses are quantified: a single failed leg that has to be unwound costs one spread plus two fees, which is tens to hundreds of times a five-cent window. **Exception, 2026-11-30:** for the one-shot capability test only, the operator lowered the live floor to **$0.05** (decision log). The one-shot is a plumbing test, not an economics test; the 1 USDT floor returns before any second trade.
-
-```
-net = sell_bid * (1 - sell_fee) - buy_ask * (1 + buy_fee)
-```
-
-Replace the Wallex fee with `GET /v1/account/fee` before this number is treated as final.
-
-**Orders.** Send a buy limit at the ask you measured and a sell limit at the bid you measured. Do not send a market order, and do not follow the price if the book moves. If both legs have not filled within a second or two, cancel whatever is still open. Neither venue offers IOC/FOK; the cancel/status mechanics are in “Order API capabilities” below.
-
-**One leg fills, the other does not.** This is the usual way the trade loses money.
-
-1. Query the order. A lost response is not a failed order. If the fill is unknown, stop and look. Do not chase and do not undo.
-2. If the fill is confirmed, finish the missing leg for the filled amount only, at the next price still on that book.
-3. Before sending that order, compare its loss with the loss of undoing the filled leg on the exchange that already filled. Send the cheaper one.
-4. If the other exchange does not answer, undo the filled leg. That is the fallback. Undoing crosses that exchange’s own spread and pays its fee twice, so it is usually the larger loss.
-
-**Still open.** How far the balances may drift before a rebalance, and the daily loss stop. Rebalance is a separate slow transfer, not part of this trade.
-
-### Order API capabilities (verified 2026-11-30)
-
-Neither exchange offers IOC or FOK in its public API. The executor is therefore **limit at the measured touch + timed cancel + status reconcile**.
-
-| | Nobitex | Wallex |
-| --- | --- | --- |
-| Place | `POST /market/orders/add` | `POST /v1/account/orders` |
-| Types | `limit`, `market`, `stop_limit`, `stop_market` (+ OCO via `mode=oco`) | `LIMIT`, `MARKET`, `STOP_LIMIT`, `STOP_MARKET` |
-| IOC / FOK | none | none |
-| Cancel | `POST /market/orders/update-status` with `status=canceled`, `order` or `clientOrderId` | `DELETE /v1/account/orders/{client_id}` |
-| Status | `POST /market/orders/status` | `GET /v1/account/orders/{client_id}` |
-| Client ID | `clientOrderId`, ≤32, `[A-Za-z0-9-]`, unique among open orders | `client_id`, unique |
-| Rate limits | 300 placements / 10 min (shared with margin); 90 cancels / min; 300 status / min | 20 order requests / 10 s |
-
-Evidence: Nobitex's official OpenAPI (`apidocs.nobitex.ir/openapi/spot_trade.yaml`) has `execution: [limit, market, stop_limit, stop_market]`; a full-text search for IOC/FOK/timeInForce returns nothing. Wallex's `spot-create-order` and `spot-types` pages list the four types above and no time-in-force; no public OpenAPI spec exists to cross-check.
-
-Execution consequences:
-
-- A placement response is an **acceptance, not a fill**. Read the status: Nobitex `status` (`Active`, `Done`, `Inactive`, `Canceled`) plus `matchedAmount` / `unmatchedAmount`; Wallex `executedQty`, `active`, `origQty`.
-- A `Canceled` order can have `matchedAmount > 0`; cancel removes only the unfilled remainder.
-- A Nobitex cancel that loses a race returns **HTTP 200 with `status: failed`**; read the body. Status lookup by `clientOrderId` only covers open orders — keep the numeric `id` returned at placement.
-- Cancelling the other leg does not undo a fill. If one leg filled Q and the other filled R, hedge **Q − R** by completing the missing leg at the next price or unwinding, whichever is cheaper.
-- The limit price is the only protection against an order already in flight. Size to the visible touch depth to minimise the remainder. Do not cancel on the ack alone; allow ~150–300 ms for an in-flight fill, then cancel and reconcile.
-- Nobitex market orders accept an optional `price` that bounds the execution range; Wallex market orders auto-cancel if size exceeds depth or moves the last price 2 %. Both are fallbacks only; the roadmap still uses limits at measured prices.
-
-### One-shot trade — agreed design (2026-11-30)
-
-Purpose: one real round trip, fully traced, to learn whether a profitable window can be captured end to end. It is a capability test, not a profit target.
-
-Operator decisions, 2026-11-30: **TRXUSDT**; live profit floor **$0.05** for this test only; legs **sequential**; **no paper replay** — instead a read-only `capture_test.py` run first (done, see step 3).
-
-Scope and rules:
-
-1. One signal → one attempt → exit. No retry, no loop, no parallel trade. `--once` is mandatory in live.
-2. Preconditions: both venues up, both books seeded with ≥3 levels a side, ages ≤1000 ms, neither book crossed, fee tier read from the account and equal to config, balances cover size + 10 % buffer, and a state file that says the previous run ended cleanly.
-3. Trigger: net ≥ +0.10 % after both fees **and** single-price profit ≥ $0.05, where size = min(bid qty at the sell price, ask qty at the buy price, balance/price, hard cap). **One price per leg** — a depth walk is recorded for context but not traded.
-4. Leg 1 is the anomalous side (for TRX today: **sell on Wallex** at the detached bid). Leg 2 is the ordinary side (buy Nobitex at its ask), placed only after leg 1's acknowledgement, sized to leg 1's **confirmed fill**, not to the ack.
-5. Deadline **T+1000 ms** from leg 1 send: cancel every unfilled remainder, wait 300 ms, then poll status to final. A cancel is not an undo.
-6. If the fills differ, hedge |Q − R| at the cheaper of completing or unwinding, and log both costs. **Once any fill exists, the run never aborts without reconciling.**
-7. Maximum loss: the hedge cost is accepted whatever it is (not hedging is worse); the run raises an alarm and stops. Hard notional cap: size to the visible top-level depth, never above it.
-8. Trace, one JSONL + one summary: config, git SHA, key permissions, T0 books (10 levels both sides) with ages, computed nets, direction, size, expected profit; per order venue/side/price/qty/client-id/send/ack with raw bodies, every status poll, every fill with fee; post-trade balances for all four asset-venue pairs, realized PnL, residual imbalance, hedge cost; **and book snapshots at T+1/5/30 s** to see whether the window survived the trade.
-9. Refuse — not reduce — when any precondition fails, when the signal is older than 1 s, or when the same signal was already attempted.
-
-**Implementation (2026-11-30): `one_shot_trader.py`.** Three modes: `--selftest` (offline state machine), default `dry` (detect one signal, log the orders it would send, no keys, nothing sent), and `--live` (place both legs; needs `NOBITEX_KEY`, `NOBITEX_SECRET`, `WALLEX_KEY` in the environment). Order contracts follow the verified schemas above: Nobitex `POST /market/orders/add` + `/market/orders/status` + `/market/orders/update-status`; Wallex `POST /v1/account/orders` + `GET`/`DELETE /v1/account/orders/{client_id}`.
-
-Verified locally: the selftest passes three cases — both legs fill, buy partially fills and the hedge completes it, sell never fills (no buy leg sent). Dry mode runs against the live feeds and prints both-direction nets every 10 s while waiting.
-
-**Not yet verified, first attended live run must check:** the exact encoding of the Nobitex private key (base64, hex and raw are tried; a 401/403 is logged with the raw body), and the wallet/fee response shapes (Nobitex `POST /users/wallet`, Wallex `GET /v1/account/balances`). If the balance preflight cannot read a wallet it refuses to trade; `--skip-balance-check` exists only for the first watched run after balances are confirmed in the UI.
+This public repo keeps the recorder, the recorded books, the analysis and the
+go/no-go record. The one-shot implementation (`one_shot_trader.py`) is still
+here because it holds no keys and no private edge; it moves to the private repo
+as soon as it does.
 
 ### Step 5 — Read-only account check
 

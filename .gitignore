@@ -12,3 +12,6 @@ data/capture/
 
 # one-shot trader traces: regenerable
 data/oneshot/
+
+# private execution repo lives here; never publish it
+/bot/
