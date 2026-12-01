@@ -291,6 +291,75 @@ class FakeVenue:
         return Plain(filled=self.filled, qty=self.qty, avg_price=self.price, fee=Decimal(0), state=self.state)
 
 
+class PaperVenue:
+    """Live-book paper venue: same interface, fills simulated against the real book.
+
+    A sell limit fills only against bids at or above its price, in the same
+    best-price order a matching engine would use; a buy limit against asks at or
+    below it. Fills accumulate across polls (so partial fills are real), and the
+    state reports `Done` only when the order is completely filled.
+    """
+
+    def __init__(self, name, book, fee):
+        self.name = name
+        self.book = book
+        self.fee = fee
+        self.orders = {}
+
+    def place_limit(self, side, price, qty, client_id):
+        self.orders[client_id] = {
+            "side": side, "price": price, "qty": qty, "filled": Decimal(0), "state": "Active",
+        }
+        logging.info("paper %s place %s %s @ %s", self.name, side, qty, price)
+        return {"paper": True, "client_id": client_id}
+
+    def _match(self, order):
+        levels = self.book.bids if order["side"] == "sell" else self.book.asks
+        remaining = order["qty"] - order["filled"]
+        took = Decimal(0)
+        for level_price, available in levels:
+            if order["side"] == "sell" and level_price < order["price"]:
+                break
+            if order["side"] == "buy" and level_price > order["price"]:
+                break
+            take = min(available, remaining - took)
+            if take <= 0:
+                break
+            took += take
+            if took >= remaining:
+                break
+        order["filled"] += took
+        if order["filled"] >= order["qty"]:
+            order["state"] = "Done"
+
+    def status(self, client_id=None, order_id=None):
+        order = self.orders.get(client_id)
+        if order:
+            self._match(order)
+        return {"paper": True, "client_id": client_id}
+
+    def cancel(self, client_id=None, order_id=None):
+        order = self.orders.get(client_id)
+        if order and order["state"] != "Done":
+            order["state"] = "Canceled"
+        return {"paper": True, "client_id": client_id}
+
+    def balances(self):
+        return {}
+
+    def fee_rate(self):
+        return {}
+
+    def normalise(self, response):
+        order = self.orders.get(response.get("client_id")) if isinstance(response, dict) else None
+        if not order:
+            return Plain(state="unknown", raw=response)
+        return Plain(
+            filled=order["filled"], qty=order["qty"], avg_price=order["price"],
+            fee=order["filled"] * order["price"] * self.fee, state=order["state"], raw=response,
+        )
+
+
 # ---------------------------------------------------------------- executor
 
 
@@ -630,54 +699,97 @@ class OneShot:
             buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
         filled_buy = buy_state.filled
 
+        # Cash flows in USDT, accumulated as they happen. Reading PnL from the
+        # last status object after a hedge would use the *original* limit price,
+        # not the price the hedge actually paid.
+        fee_b = cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee
+        fee_s = cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee
+        cash_in = Decimal(0)
+        cash_out = Decimal(0)
+        sold_initial = filled_sell
+        if sell_state.avg_price and sold_initial > 0:
+            cash_in += sold_initial * sell_state.avg_price * (1 - fee_s)
+        if buy_state.avg_price and filled_buy > 0:
+            cash_out += filled_buy * buy_state.avg_price * (1 + fee_b)
+
         hedge = None
         short = filled_sell - filled_buy
         if short > 0:
-            # Choose the cheaper repair: complete the buy at the current ask, or
-            # sell the excess back at the sell venue's current bid.
+            # Covering a short means BUYING the missing quantity back. There are two
+            # places to buy it: the original buy venue at its ask, or the sell venue
+            # at its ask. Compare the all-in buy price on each and take the cheaper.
+            # (The unwind price is an ask, never a bid — buying back is the repair.)
             buy_book = self.books[sig["buy_venue"]]
             sell_book = self.books[sig["sell_venue"]]
-            ask = buy_book.asks[0][0] if buy_book.asks else None
-            bid = sell_book.bids[0][0] if sell_book.bids else None
-            complete_cost = ask * (1 + (cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee)) if ask else None
-            unwind_cost = bid * (1 - (cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee)) if bid else None
-            hedge = {"short": rb.plain(short),
-                     "current_ask": rb.plain(ask), "current_bid": rb.plain(bid),
-                     "complete_cost_per_unit": rb.plain(complete_cost),
-                     "unwind_cost_per_unit": rb.plain(unwind_cost),
-                     "chosen": None}
-            if complete_cost is not None and unwind_cost is not None and complete_cost <= unwind_cost:
-                hedge["chosen"] = "complete_buy"
+            buy_ask = buy_book.asks[0][0] if buy_book.asks else None
+            sell_ask = sell_book.asks[0][0] if sell_book.asks else None
+            fee_b = cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee
+            fee_s = cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee
+            complete_cost = buy_ask * (1 + fee_b) if buy_ask else None
+            unwind_cost = sell_ask * (1 + fee_s) if sell_ask else None
+            choice = None
+            if complete_cost is not None and (unwind_cost is None or complete_cost <= unwind_cost):
+                choice = ("complete_on_buy_venue", sig["buy_venue"], buy_ask)
             elif unwind_cost is not None:
-                hedge["chosen"] = "unwind_sell"
-            if cfg.live and hedge["chosen"] == "complete_buy" and ask is not None:
-                repair_id = self.client_id(sig["buy_venue"], "h")
-                ack = await asyncio.to_thread(buy_v.place_limit, "buy", ask, short, repair_id)
-                self.emit({"event": "hedge_buy", "price": rb.plain(ask), "qty": rb.plain(short),
+                choice = ("unwind_on_sell_venue", sig["sell_venue"], sell_ask)
+            hedge = {
+                "short": rb.plain(short),
+                "buy_venue_ask": rb.plain(buy_ask),
+                "sell_venue_ask": rb.plain(sell_ask),
+                "complete_cost_per_unit": rb.plain(complete_cost),
+                "unwind_cost_per_unit": rb.plain(unwind_cost),
+                "chosen": choice[0] if choice else None,
+                "hedged_qty": "0",
+                "still_short": rb.plain(short),
+            }
+            if (cfg.live or cfg.paper) and choice:
+                label, venue_name, price = choice
+                venue = self.venues[venue_name]
+                repair_id = self.client_id(venue_name, "h")
+                ack = await asyncio.to_thread(venue.place_limit, "buy", price, short, repair_id)
+                self.emit({"event": "hedge_buy", "where": label, "venue": venue_name,
+                           "price": rb.plain(price), "qty": rb.plain(short),
                            "client_id": repair_id, "raw": ack})
-                repair = await self.await_fill(buy_v, repair_id, cfg.deadline_s)
+                repair = await self.await_fill(venue, repair_id, cfg.deadline_s)
                 if repair.qty > 0 and repair.filled < repair.qty:
-                    repair = await self.settle(buy_v, repair_id, CANCEL_SETTLE_S)
-                filled_buy += repair.filled
-                hedge["hedged_qty"] = rb.plain(repair.filled)
-                hedge["still_short"] = rb.plain(filled_sell - filled_buy)
-            else:
-                # Unwinding needs a buy back on the sell venue; not automated in
-                # v1 — the operator is paged and decides. Log loudly.
-                logging.error("HEDGE REQUIRED MANUALLY: short %s on %s (unwind chosen)", short, sig["buy_venue"])
+                    repair = await self.settle(venue, repair_id, CANCEL_SETTLE_S)
+                covered = min(short, repair.filled)
+                if venue_name == sig["buy_venue"]:
+                    filled_buy += covered  # completes the intended buy
+                else:
+                    filled_sell -= covered  # bought back where we sold: cancels the excess
+                cash_out += covered * (repair.avg_price or price) * (
+                    1 + (fee_b if venue_name == sig["buy_venue"] else fee_s)
+                )
+                hedge["hedged_qty"] = rb.plain(covered)
+                hedge["still_short"] = rb.plain(max(Decimal(0), filled_sell - filled_buy))
+                if filled_sell - filled_buy > 0:
+                    logging.error(
+                        "HEDGE INCOMPLETE: still short %s — stop and reconcile by hand",
+                        filled_sell - filled_buy,
+                    )
         self.emit({"event": "hedge", **hedge} if hedge else {"event": "hedge", "needed": 0})
         self.result["hedge"] = hedge
 
-        realised = filled_sell * sell_state.avg_price * (1 - (cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee)) if sell_state.avg_price else None
-        spent = filled_buy * buy_state.avg_price * (1 + (cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee)) if buy_state.avg_price else None
-        pnl = (realised - spent) if (realised is not None and spent is not None) else None
+        # PnL only on the matched quantity. An unhedged remainder is exposure, not
+        # profit: reporting proceeds as PnL is how a naked leg hides.
+        matched = min(filled_sell, filled_buy)
+        realised = cash_in if matched > 0 else None
+        spent = cash_out if matched > 0 else None
+        pnl = (cash_in - cash_out) if matched > 0 else None
+        balanced = filled_sell == filled_buy
+        if not balanced:
+            logging.error("legs unbalanced: sold %s, bought %s", filled_sell, filled_buy)
         return {
-            "outcome": "captured",
+            "outcome": "captured" if balanced else "captured_unbalanced",
             "filled_sell": rb.plain(filled_sell),
             "filled_buy": rb.plain(filled_buy),
+            "matched_qty": rb.plain(matched),
             "realised_usdt": rb.plain(realised),
             "spent_usdt": rb.plain(spent),
             "pnl_usdt": rb.plain(pnl),
+            "pnl_basis": "cash flows: sell proceeds minus all buy-side costs including hedge",
+            "unhedged_qty": rb.plain(max(Decimal(0), filled_sell - filled_buy)),
             "hedge": hedge,
         }
 
@@ -700,7 +812,7 @@ class OneShot:
         cfg = self.cfg
         TRACE_DIR.mkdir(parents=True, exist_ok=True)
         self.trace = (TRACE_DIR / f"oneshot_{self.run_id}.jsonl").open("a", encoding="utf-8")
-        self.write_config("live" if cfg.live else "dry")
+        self.write_config("live" if cfg.live else ("paper" if cfg.paper else "dry"))
         loops = [
             self.socket_loop("nobitex", rb.NOBITEX_WS,
                              [{"id": 2, "subscribe": {"channel": f"public:orderbook-{cfg.symbol}"}}],
@@ -747,7 +859,7 @@ class OneShot:
             logging.info("signal %s net %s%% profit $%s size %s",
                          sig["direction"], rb.plain(sig["net_pct"]), rb.plain(sig["profit_usdt"]),
                          rb.plain(sig["size"]))
-            if not cfg.live:
+            if not (cfg.live or cfg.paper):
                 self.emit({"event": "dry", "would_sell": sig["sell_venue"], "would_buy": sig["buy_venue"]})
                 logging.info("dry mode: not sending orders")
                 self.result["outcome"] = "dry"
@@ -816,6 +928,8 @@ def parse_args(argv=None):
     parser.add_argument("--skip-balance-check", action="store_true",
                         help="only for the first attended run if the wallet schema is unverified")
     parser.add_argument("--live", action="store_true", help="actually send orders (requires keys)")
+    parser.add_argument("--paper", action="store_true",
+                        help="simulate fills against the live book: same state machine, no orders")
     parser.add_argument("--selftest", action="store_true", help="offline state-machine test")
     parser.add_argument("--net-min", type=float, default=0.10)
     parser.add_argument("--profit-min", type=float, default=0.05)
@@ -860,10 +974,18 @@ def main(argv=None):
             "wallex": WallexVenue(wx, cfg.symbol),
         }
         logging.warning("LIVE MODE — exactly one attempt will be made; watch this terminal")
+    elif cfg.paper:
+        logging.info("paper mode: fills simulated against the live book, no orders sent")
     else:
         logging.info("dry mode: detecting one signal, sending nothing")
 
     shot = OneShot(cfg, venues)
+    if cfg.paper and not cfg.live:
+        cfg.skip_balance_check = True
+        shot.venues = {
+            "nobitex": PaperVenue("nobitex", shot.books["nobitex"], cfg.nobitex_fee),
+            "wallex": PaperVenue("wallex", shot.books["wallex"], cfg.wallex_fee),
+        }
     try:
         result = asyncio.run(shot.run())
     except KeyboardInterrupt:
