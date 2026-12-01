@@ -110,12 +110,17 @@ class NobitexVenue:
             return self._private
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+        # Nobitex shows the secret as URL-safe base64: it can contain '_' and '-',
+        # so the URL-safe decoder must be tried before the standard one (the
+        # standard decoder silently drops those characters).
         candidates = []
         raw = self.secret.strip()
-        try:
-            candidates.append(base64.b64decode(raw, validate=False))
-        except Exception:
-            pass
+        padded = raw + "=" * (-len(raw) % 4)
+        for decode in (base64.urlsafe_b64decode, base64.b64decode):
+            try:
+                candidates.append(decode(padded))
+            except Exception:
+                pass
         try:
             candidates.append(bytes.fromhex(raw))
         except Exception:
@@ -125,7 +130,7 @@ class NobitexVenue:
             if len(candidate) >= 32:
                 self._private = Ed25519PrivateKey.from_private_bytes(candidate[:32])
                 return self._private
-        raise RuntimeError("NOBITEX_SECRET is not a 32-byte Ed25519 key in base64, hex or raw form")
+        raise RuntimeError("NOBITEX_SECRET is not a 32-byte Ed25519 key in URL-safe base64, base64, hex or raw form")
 
     def _sign(self, ts, method, path, body):
         payload = f"{ts}{method}{path}{body}".encode()
@@ -171,7 +176,9 @@ class NobitexVenue:
         return self._call("POST", "/market/orders/update-status", body)
 
     def balances(self):
-        return self._call("POST", "/users/wallet", {})
+        # Documented endpoint: POST /users/wallets/list (READ permission).
+        return self._call("POST", "/users/wallets/list",
+                          {"type": "spot", "includeDepositAddresses": False})
 
     def fee_rate(self):
         return self._call("POST", "/users/profile", {})
@@ -512,31 +519,47 @@ class OneShot:
 
     @staticmethod
     def _find_balance(payload, asset):
-        """Best-effort read of one asset balance from either venue's wallet shape.
+        """Read one asset balance from either venue's verified wallet shape.
 
-        Nobitex returns {"wallets": {"trx": {"balance": "..."}}}; Wallex returns a
-        list under "result". Unknown shapes return None, which the caller treats as
-        a refusal unless --skip-balance-check was passed explicitly.
+        Nobitex  POST /users/wallets/list -> {"wallets": [{"currency": "usdt",
+                 "balance": "0", "blockedBalance": "0"}, ...]}
+                 (older /v2 shape was a dict keyed by currency; both handled)
+        Wallex   GET /v1/account/balances -> {"result": {"balances": {"USDT":
+                 {"asset": "USDT", "value": "0", "locked": "0"}}}}
+
+        Returns None if the shape is unknown, which the caller treats as a refusal.
         """
+        target = asset.upper()
         wallets = payload.get("wallets") if isinstance(payload, dict) else None
+
+        def pick(entry):
+            if not isinstance(entry, dict):
+                return None
+            for field in ("balance", "available", "value", "free"):
+                if entry.get(field) is not None:
+                    return dec(entry[field])
+            return None
+
+        if isinstance(wallets, list):
+            for entry in wallets:
+                if str(entry.get("currency") or entry.get("asset") or "").upper() == target:
+                    return pick(entry)
         if isinstance(wallets, dict):
-            entry = wallets.get(asset.lower()) or wallets.get(asset.upper())
-            if isinstance(entry, dict):
-                value = entry.get("balance") or entry.get("available")
-                if value is not None:
-                    return dec(value)
+            entry = wallets.get(target) or wallets.get(asset) or wallets.get(target.lower())
+            if entry is not None:
+                return pick(entry)
+
         result = payload.get("result") if isinstance(payload, dict) else payload
         if isinstance(result, dict):
-            result = result.get("wallets") or result.get("balances") or []
-        if isinstance(result, list):
-            for item in result:
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("asset") or item.get("currency") or item.get("symbol") or "")
-                if name.upper().startswith(asset.upper()):
-                    value = item.get("balance") or item.get("available")
-                    if value is not None:
-                        return dec(value)
+            balances = result.get("balances")
+            if isinstance(balances, dict):
+                entry = balances.get(target)
+                if entry is not None:
+                    return pick(entry)
+            if isinstance(balances, list):
+                for entry in balances:
+                    if str(entry.get("asset") or entry.get("currency") or "").upper() == target:
+                        return pick(entry)
         return None
 
     def preflight(self, sig):
