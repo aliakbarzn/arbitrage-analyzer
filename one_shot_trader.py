@@ -19,11 +19,13 @@ Every run writes one JSONL trace plus a printed summary.
 import argparse
 import asyncio
 import base64
+import csv
 import json
 import logging
 import os
 import time
 import urllib.request
+from collections import deque
 from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 
@@ -363,6 +365,153 @@ class PaperVenue:
 # ---------------------------------------------------------------- executor
 
 
+class BookTape:
+    """Continuous book recording for one run, in four phases.
+
+    Rows are written whenever either book changes (coalesced), so the file is a
+    faithful tape of what the bot saw. `phase` marks where in the run each row
+    belongs: `pre` while waiting, `signal` at the trigger, `trade` while orders
+    are in flight, `post` for --tape-after seconds after the result. That makes
+    the trade analysable afterwards against the same columns the recorder uses.
+    """
+
+    COLUMNS = [
+        "ts_local_ms", "run_id", "phase", "trigger", "symbol",
+        "nobitex_age_ms", "wallex_age_ms", "nobitex_levels", "wallex_levels",
+        "nobitex_bids", "nobitex_asks", "wallex_bids", "wallex_asks",
+        "net_pct_nobitex_to_wallex", "net_pct_wallex_to_nobitex",
+        "best_dir", "best_qty", "best_notional_usdt",
+        "profit_usdt_max", "net_pct_clip_500", "crossed",
+    ]
+
+    def __init__(self, path, cfg, run_id, depth=5):
+        self.cfg = cfg
+        self.run_id = run_id
+        self.depth = depth
+        self.file = path.open("w", newline="", encoding="utf-8")
+        self.writer = csv.DictWriter(self.file, fieldnames=self.COLUMNS)
+        self.writer.writeheader()
+        self.file.flush()
+        self.event = asyncio.Event()
+        self.last = 0.0
+        self.phase = "pre"
+        self.trigger = "start"
+        self.closed = False
+        self.stop_at = None
+        # While waiting there is no CSV write; rows are held here and flushed the
+        # moment a signal arrives (or at close), so the run always has the
+        # seconds before the trigger on file.
+        self.buffer = deque()
+        self.books = None
+
+    def nudge(self, trigger, phase=None):
+        changed = phase is not None and phase != self.phase
+        if phase:
+            self.phase = phase
+        self.trigger = trigger
+        self.event.set()
+        if changed:
+            # Phase transitions can be milliseconds apart (signal -> trade); a
+            # coalesced write would lose the marker, so write it now.
+            self._marker()
+
+    def _marker(self):
+        if self.closed or self.books is None:
+            return
+        try:
+            while self.buffer:
+                self.writer.writerow(self.buffer.popleft())
+            self.writer.writerow(self.row(self.books))
+            self.file.flush()
+            self.last = time.monotonic()
+        except Exception as exc:  # never let a tape write kill the trade
+            logging.warning("tape marker failed: %s", exc)
+
+    def row(self, books):
+        cfg = self.cfg
+        nb, wx = books["nobitex"], books["wallex"]
+        local = rb.now_ms()
+        n2w = w2n = None
+        best_dir = ""
+        best_qty = best_notional = profit = clip = None
+        crossed = 0
+        if nb.ready() and wx.ready():
+            n2w = rb.net_pct(nb.asks[0][0], wx.bids[0][0], cfg.nobitex_fee, cfg.wallex_fee)
+            w2n = rb.net_pct(wx.asks[0][0], nb.bids[0][0], cfg.wallex_fee, cfg.nobitex_fee)
+            if n2w >= w2n:
+                best_dir = "nobitex->wallex"
+                buy_book, sell_book = nb, wx
+                buy_fee, sell_fee = cfg.nobitex_fee, cfg.wallex_fee
+            else:
+                best_dir = "wallex->nobitex"
+                buy_book, sell_book = wx, nb
+                buy_fee, sell_fee = cfg.wallex_fee, cfg.nobitex_fee
+            _, _, profit = rb.depth_walk(buy_book, sell_book, buy_fee, sell_fee, self.depth)
+            best_qty = min(buy_book.asks[0][1], sell_book.bids[0][1])
+            best_notional = best_qty * buy_book.asks[0][0]
+            clip = rb.clip_net(buy_book, sell_book, Decimal(500), buy_fee, sell_fee, self.depth)
+            crossed = int(nb.crossed() or wx.crossed())
+        return {
+            "ts_local_ms": local, "run_id": self.run_id, "phase": self.phase,
+            "trigger": self.trigger, "symbol": cfg.symbol,
+            "nobitex_age_ms": rb.plain(nb.age_ms(local)),
+            "wallex_age_ms": rb.plain(wx.age_ms(local)),
+            "nobitex_levels": len(nb.bids) + len(nb.asks),
+            "wallex_levels": len(wx.bids) + len(wx.asks),
+            "nobitex_bids": rb.encode_levels(nb.bids, self.depth),
+            "nobitex_asks": rb.encode_levels(nb.asks, self.depth),
+            "wallex_bids": rb.encode_levels(wx.bids, self.depth),
+            "wallex_asks": rb.encode_levels(wx.asks, self.depth),
+            "net_pct_nobitex_to_wallex": rb.plain(n2w),
+            "net_pct_wallex_to_nobitex": rb.plain(w2n),
+            "best_dir": best_dir, "best_qty": rb.plain(best_qty),
+            "best_notional_usdt": rb.plain(best_notional),
+            "profit_usdt_max": rb.plain(profit), "net_pct_clip_500": rb.plain(clip),
+            "crossed": crossed,
+        }
+
+    async def loop(self, books, min_interval=0.05):
+        self.books = books
+        while not self.closed:
+            try:
+                await asyncio.wait_for(self.event.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                pass
+            self.event.clear()
+            wait = self.last + min_interval - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            if self.closed:
+                break
+            row = self.row(books)
+            if self.phase == "pre":
+                self.buffer.append(row)
+                horizon = rb.now_ms() - int(self.cfg.tape_pre * 1000)
+                while self.buffer and int(self.buffer[0]["ts_local_ms"]) < horizon:
+                    self.buffer.popleft()
+                self.last = time.monotonic()
+                continue
+            while self.buffer:
+                self.writer.writerow(self.buffer.popleft())
+            self.writer.writerow(row)
+            self.file.flush()
+            self.last = time.monotonic()
+            if self.stop_at and time.monotonic() >= self.stop_at:
+                self.close()
+                break
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            try:
+                while self.buffer:
+                    self.writer.writerow(self.buffer.popleft())
+                self.file.flush()
+                self.file.close()
+            except Exception:
+                pass
+
+
 class OneShot:
     def __init__(self, cfg, venues=None):
         self.cfg = cfg
@@ -370,6 +519,8 @@ class OneShot:
         self.run_id = format(int(time.time()) % 10**6, "06d")
         self.books = {"nobitex": rb.Book("nobitex"), "wallex": rb.Book("wallex")}
         self.trace = None
+        self.tape = None
+        self.run_dir = None
         self.result = {"send": [], "polls": [], "fills": [], "cancels": [], "hedge": None}
 
     # ---- trace ------------------------------------------------------
@@ -459,7 +610,10 @@ class OneShot:
                                     data = json.loads(data)
                                 except json.JSONDecodeError:
                                     continue
-                            on_push(push.get("channel", ""), data)
+                            channel_name = push.get("channel", "")
+                            on_push(channel_name, data)
+                            if self.tape:
+                                self.tape.nudge(channel_name)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -811,7 +965,11 @@ class OneShot:
     async def run(self):
         cfg = self.cfg
         TRACE_DIR.mkdir(parents=True, exist_ok=True)
-        self.trace = (TRACE_DIR / f"oneshot_{self.run_id}.jsonl").open("a", encoding="utf-8")
+        self.run_dir = TRACE_DIR / self.run_id
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.trace = (self.run_dir / "trace.jsonl").open("a", encoding="utf-8")
+        self.tape = BookTape(self.run_dir / "books.csv", cfg, self.run_id)
+        self.tape.books = self.books  # markers must work before the loop starts
         self.write_config("live" if cfg.live else ("paper" if cfg.paper else "dry"))
         loops = [
             self.socket_loop("nobitex", rb.NOBITEX_WS,
@@ -821,6 +979,7 @@ class OneShot:
                              [{"id": 2, "subscribe": {"channel": f"orderbook:{cfg.symbol}@buyDepth"}},
                               {"id": 3, "subscribe": {"channel": f"orderbook:{cfg.symbol}@sellDepth"}}],
                              self.on_wallex, rb.WALLEX_REST.format(symbol=cfg.symbol), "wallex"),
+            self.tape.loop(self.books),
             self.detect_and_trade(),
         ]
         tasks = [asyncio.create_task(loop) for loop in loops]
@@ -831,6 +990,13 @@ class OneShot:
         finally:
             for task in tasks:
                 task.cancel()
+            if self.tape:
+                self.tape.close()
+            if self.run_dir:
+                (self.run_dir / "summary.json").write_text(
+                    json.dumps(self.result, indent=2, default=str), encoding="utf-8"
+                )
+                logging.info("run dir: %s", self.run_dir)
         return self.result
 
     async def detect_and_trade(self):
@@ -859,12 +1025,20 @@ class OneShot:
             logging.info("signal %s net %s%% profit $%s size %s",
                          sig["direction"], rb.plain(sig["net_pct"]), rb.plain(sig["profit_usdt"]),
                          rb.plain(sig["size"]))
+            if self.tape:
+                self.tape.nudge("signal", "signal")
+            if self.tape:
+                self.tape.nudge("execute", "trade")
             if not (cfg.live or cfg.paper):
                 self.emit({"event": "dry", "would_sell": sig["sell_venue"], "would_buy": sig["buy_venue"]})
                 logging.info("dry mode: not sending orders")
                 self.result["outcome"] = "dry"
                 return
             self.result.update(await self.execute(sig))
+            if self.tape:
+                self.tape.nudge("result", "post")
+                self.tape.stop_at = time.monotonic() + cfg.tape_after
+                await asyncio.sleep(cfg.tape_after)
             return
         logging.warning("no signal within %.0fs", cfg.wait_s)
         self.result["outcome"] = "timeout"
@@ -939,6 +1113,12 @@ def parse_args(argv=None):
     parser.add_argument("--slippage", type=float, default=0.001)
     parser.add_argument("--max-age-ms", type=int, default=1000)
     parser.add_argument("--wait-s", type=float, default=1800, help="give up if no signal in this window")
+    parser.add_argument("--tape-pre", type=float, default=30,
+                        help="seconds of pre-signal book context kept in memory and flushed")
+    parser.add_argument("--tape-after", type=float, default=60,
+                        help="keep recording books this many seconds after the trade result")
+    parser.add_argument("--force", action="store_true",
+                        help="run even if the previous run ended unbalanced")
     parser.add_argument("--nobitex-fee", type=float, default=0.0013)
     parser.add_argument("--wallex-fee", type=float, default=0.0013)
     cfg = parser.parse_args(argv)
@@ -959,6 +1139,22 @@ def main(argv=None):
     file_handler = logging.FileHandler(TRACE_DIR / "oneshot.log", encoding="utf-8")
     file_handler.setFormatter(formatter)
     logging.basicConfig(level=logging.INFO, handlers=[stream, file_handler])
+
+    # Refuse a live run if the previous one left an unhedged leg: the operator
+    # must reconcile and archive the marker first.
+    last_run = TRACE_DIR / "last_live_run.json"
+    if cfg.live and last_run.exists() and not cfg.force:
+        try:
+            previous = json.loads(last_run.read_text(encoding="utf-8"))
+        except Exception:
+            previous = {}
+        unhedged = str(previous.get("unhedged_qty") or "0")
+        if previous.get("outcome") in ("captured_unbalanced", "hedge_incomplete") or unhedged not in ("0", ""):
+            raise SystemExit(
+                f"previous live run ended unbalanced (outcome={previous.get('outcome')}, "
+                f"unhedged_qty={unhedged}). Reconcile the balances, then archive or delete "
+                f"{last_run}, or pass --force."
+            )
 
     venues = {}
     if cfg.live:
@@ -991,6 +1187,10 @@ def main(argv=None):
     except KeyboardInterrupt:
         result = {"outcome": "interrupted"}
     print(json.dumps(result, indent=2, default=str))
+    if cfg.live:
+        (TRACE_DIR / "last_live_run.json").write_text(
+            json.dumps(result, indent=2, default=str), encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":
