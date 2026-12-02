@@ -968,7 +968,7 @@ class OneShot:
         self.run_dir = TRACE_DIR / self.run_id
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.trace = (self.run_dir / "trace.jsonl").open("a", encoding="utf-8")
-        self.tape = BookTape(self.run_dir / "books.csv", cfg, self.run_id)
+        self.tape = BookTape(self.run_dir / "books.csv", cfg, self.run_id, depth=cfg.tape_levels)
         self.tape.books = self.books  # markers must work before the loop starts
         self.write_config("live" if cfg.live else ("paper" if cfg.paper else "dry"))
         loops = [
@@ -1113,6 +1113,8 @@ def parse_args(argv=None):
     parser.add_argument("--slippage", type=float, default=0.001)
     parser.add_argument("--max-age-ms", type=int, default=1000)
     parser.add_argument("--wait-s", type=float, default=1800, help="give up if no signal in this window")
+    parser.add_argument("--tape-levels", type=int, default=10,
+                        help="levels per side stored on the tape (recorder used 10)")
     parser.add_argument("--tape-pre", type=float, default=30,
                         help="seconds of pre-signal book context kept in memory and flushed")
     parser.add_argument("--tape-after", type=float, default=60,
