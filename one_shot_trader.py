@@ -106,6 +106,9 @@ class NobitexVenue:
         self.src = src
         self.dst = dst
         self._private = None
+        # clientOrderId lookups only cover open orders; keep the numeric id so a
+        # cancelled order can still be read.
+        self.order_ids = {}
 
     def _private_key(self):
         if self._private is not None:
@@ -159,20 +162,26 @@ class NobitexVenue:
             "clientOrderId": client_id,
         }
         logging.info("nobitex place %s %s @ %s id=%s", side, qty, price, client_id)
-        return self._call("POST", "/market/orders/add", body)
+        response = self._call("POST", "/market/orders/add", body)
+        order = (response or {}).get("order") or {}
+        if order.get("id") is not None:
+            self.order_ids[client_id] = order["id"]
+        return response
 
     def status(self, client_id=None, order_id=None):
         body = {}
-        if order_id:
-            body["id"] = order_id
+        numeric = order_id if order_id is not None else self.order_ids.get(client_id)
+        if numeric is not None:
+            body["id"] = numeric
         elif client_id:
             body["clientOrderId"] = client_id
         return self._call("POST", "/market/orders/status", body)
 
     def cancel(self, client_id=None, order_id=None):
         body = {"status": "canceled"}
-        if order_id:
-            body["order"] = order_id
+        numeric = order_id if order_id is not None else self.order_ids.get(client_id)
+        if numeric is not None:
+            body["order"] = numeric
         elif client_id:
             body["clientOrderId"] = client_id
         return self._call("POST", "/market/orders/update-status", body)
@@ -727,7 +736,13 @@ class OneShot:
             logging.warning("%s cancel %s failed: %s", venue.name, client_id, exc)
             self.emit({"event": "cancel_error", "venue": venue.name, "client_id": client_id, "error": str(exc)})
         await asyncio.sleep(seconds)
-        response = await asyncio.to_thread(venue.status, client_id)
+        try:
+            response = await asyncio.to_thread(venue.status, client_id)
+        except Exception as exc:
+            logging.warning("%s final status after cancel failed: %s", venue.name, exc)
+            self.emit({"event": "final_error", "venue": venue.name,
+                       "client_id": client_id, "error": str(exc)})
+            return Plain(state="unknown")
         final = venue.normalise(response)
         self.emit({"event": "final", "venue": venue.name, "client_id": client_id,
                    "state": final.as_dict(), "raw": response})
