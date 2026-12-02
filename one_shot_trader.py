@@ -1109,6 +1109,29 @@ def selftest():
 # ---------------------------------------------------------------- CLI
 
 
+def load_env_files():
+    """Load keys from a .env when they are not already exported.
+
+    Real environment variables always win (setdefault), so `export` in the shell
+    still overrides the file. Looked for in: the current directory, next to this
+    script, and bot/.env. Returns the paths it actually read.
+    """
+    used = []
+    for candidate in (Path.cwd() / ".env", ROOT / ".env", ROOT / "bot" / ".env"):
+        if not candidate.exists():
+            continue
+        try:
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    name, value = line.split("=", 1)
+                    os.environ.setdefault(name.strip(), value.strip().strip('"').strip("'"))
+            used.append(str(candidate))
+        except OSError as exc:
+            logging.warning("could not read %s: %s", candidate, exc)
+    return used
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="One-shot TRXUSDT trader (one attempt only).")
     parser.add_argument("--symbol", default="TRXUSDT")
@@ -1175,12 +1198,19 @@ def main(argv=None):
 
     venues = {}
     if cfg.live:
+        loaded = load_env_files()
+        if loaded:
+            logging.info("keys loaded from %s", ", ".join(loaded))
         key, secret = os.environ.get("NOBITEX_KEY"), os.environ.get("NOBITEX_SECRET")
         wx = os.environ.get("WALLEX_KEY")
         if not (key and secret and wx):
             raise SystemExit(
-                "live mode needs NOBITEX_KEY, NOBITEX_SECRET and WALLEX_KEY in the environment. "
-                "Trade permission only; never withdrawal. Keys must live outside the repo."
+                "live mode needs NOBITEX_KEY, NOBITEX_SECRET and WALLEX_KEY.\n"
+                "Either export them, or put them in bot/.env (git-ignored):\n"
+                "  NOBITEX_KEY=...\n"
+                "  NOBITEX_SECRET=...\n"
+                "  WALLEX_KEY=...\n"
+                "Trade permission only; never withdrawal."
             )
         venues = {
             "nobitex": NobitexVenue(key, secret, src="trx", dst="usdt"),
