@@ -671,7 +671,14 @@ class OneShot:
         n2w = rb.net_pct(nb_ask, wx_bid, fee_nb, fee_wx)
         w2n = rb.net_pct(wx_ask, nb_bid, fee_wx, fee_nb)
 
-        if n2w >= w2n:
+        if cfg.direction == "nobitex->wallex":
+            choose_n2w = True
+        elif cfg.direction == "wallex->nobitex":
+            choose_n2w = False
+        else:
+            choose_n2w = n2w >= w2n
+
+        if choose_n2w:
             direction, buy_venue, sell_venue = "nobitex->wallex", "nobitex", "wallex"
             buy_price, buy_qty, sell_price, sell_qty = nb_ask, nb_ask_qty, wx_bid, wx_bid_qty
             net, fee_buy, fee_sell = n2w, fee_nb, fee_wx
@@ -1170,6 +1177,10 @@ def parse_args(argv=None):
     parser.add_argument("--paper", action="store_true",
                         help="simulate fills against the live book: same state machine, no orders")
     parser.add_argument("--selftest", action="store_true", help="offline state-machine test")
+    parser.add_argument("--direction", default="any",
+                        choices=["any", "nobitex->wallex", "wallex->nobitex"],
+                        help="restrict to the direction the account is funded for; otherwise "
+                             "an unfunded window consumes the single attempt and the run ends")
     parser.add_argument("--net-min", type=float, default=0.10)
     parser.add_argument("--profit-min", type=float, default=0.05)
     parser.add_argument("--max-notional", type=float, default=50.0)

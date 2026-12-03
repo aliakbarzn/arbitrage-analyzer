@@ -1,0 +1,13 @@
+usage: one_shot_trader.py [-h] [--symbol SYMBOL] [--src-asset SRC_ASSET]
+                          [--dst-asset DST_ASSET] [--skip-balance-check]
+                          [--live] [--paper] [--selftest]
+                          [--direction {any,nobitex->wallex,wallex->nobitex}]
+                          [--net-min NET_MIN] [--profit-min PROFIT_MIN]
+                          [--max-notional MAX_NOTIONAL] [--qty-step QTY_STEP]
+                          [--deadline-s DEADLINE_S] [--slippage SLIPPAGE]
+                          [--max-age-ms MAX_AGE_MS] [--wait-s WAIT_S]
+                          [--tape-levels TAPE_LEVELS] [--tape-pre TAPE_PRE]
+                          [--tape-after TAPE_AFTER] [--force]
+                          [--nobitex-fee NOBITEX_FEE]
+                          [--wallex-fee WALLEX_FEE]
+one_shot_trader.py: error: argument --direction: invalid choice: 'nobitex-' (choose from 'any', 'nobitex->wallex', 'wallex->nobitex')
