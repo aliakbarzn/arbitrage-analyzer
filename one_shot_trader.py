@@ -648,17 +648,20 @@ class OneShot:
     # ---- signal -----------------------------------------------------
 
     def signal(self):
+        """Evaluate the rule once. Returns (signal, reason, near_miss).
+
+        Fairness matters here: net is computed before the freshness gate, so a
+        stale book can never hide a qualifying spread. When net and profit pass
+        but the age gate vetoes it, the returned `near_miss` says so, and the
+        caller logs it instead of failing silently.
+        """
         cfg = self.cfg
         nobitex, wallex = self.books["nobitex"], self.books["wallex"]
         now = rb.now_ms()
         if not (nobitex.ready() and wallex.ready()):
-            return None, "book not ready"
+            return None, "book not ready", None
         if nobitex.crossed() or wallex.crossed():
-            return None, "crossed book"
-        for name, book in (("nobitex", nobitex), ("wallex", wallex)):
-            age = book.age_ms(now)
-            if age is None or age > cfg.max_age_ms:
-                return None, f"{name} age {age}"
+            return None, "crossed book", None
 
         fee_nb, fee_wx = cfg.nobitex_fee, cfg.wallex_fee
         nb_ask, nb_ask_qty = nobitex.asks[0]
@@ -676,23 +679,40 @@ class OneShot:
             direction, buy_venue, sell_venue = "wallex->nobitex", "wallex", "nobitex"
             buy_price, buy_qty, sell_price, sell_qty = wx_ask, wx_ask_qty, nb_bid, nb_bid_qty
             net, fee_buy, fee_sell = w2n, fee_wx, fee_nb
-        if net < cfg.net_min:
-            return None, f"net {net:+.3f}% below {cfg.net_min}%"
 
-        size = min(buy_qty, sell_qty)
-        if size <= 0:
-            return None, "no size"
+        if net < cfg.net_min:
+            return None, f"net {net:+.4f}% below {cfg.net_min}%", None
+
         step = cfg.qty_step
+        size = min(buy_qty, sell_qty)
         size = (size / step).to_integral_value(rounding=ROUND_DOWN) * step
-        if size <= 0:
-            return None, "size rounds to zero"
         cap_size = (cfg.max_notional / buy_price / step).to_integral_value(rounding=ROUND_DOWN) * step
         size = min(size, cap_size)
+        profit = size * net / Decimal(100) if size > 0 else Decimal(0)
+        near = {
+            "direction": direction,
+            "net_pct": net,
+            "size": size,
+            "notional_usdt": size * buy_price,
+            "profit_usdt": profit,
+        }
         if size <= 0:
-            return None, "cap below one lot"
-        profit = size * net / Decimal(100)
+            return None, "no size", {**near, "reason": f"net {net:+.4f}% but no size"}
         if profit < cfg.profit_min:
-            return None, f"profit ${profit:.2f} below ${cfg.profit_min}"
+            return None, "profit", {
+                **near,
+                "reason": (f"net {net:+.4f}% ok, but profit ${profit:.4f} < ${cfg.profit_min} "
+                           f"at {size} TRX (${size * buy_price:.2f})"),
+            }
+
+        for name, book in (("nobitex", nobitex), ("wallex", wallex)):
+            age = book.age_ms(now)
+            if age is None or age > cfg.max_age_ms:
+                return None, "age", {
+                    **near,
+                    "reason": (f"net {net:+.4f}%, profit ${profit:.4f}, {size} TRX BUT "
+                               f"{name} book age {age}ms > {cfg.max_age_ms}ms"),
+                }
 
         return {
             "direction": direction,
@@ -705,7 +725,7 @@ class OneShot:
             "net_pct": net,
             "profit_usdt": profit,
             "breakeven_buy": sell_price * (1 - fee_sell) / (1 + fee_buy),
-        }, "ok"
+        }, "ok", None
 
     # ---- order helpers ----------------------------------------------
 
@@ -1018,6 +1038,7 @@ class OneShot:
         cfg = self.cfg
         start = time.monotonic()
         next_status = start + 10
+        next_skip_log = start
         while time.monotonic() - start < cfg.wait_s:
             await asyncio.sleep(0.05)
             if time.monotonic() >= next_status:
@@ -1032,8 +1053,14 @@ class OneShot:
                              "ready" if nb.ready() else "not-ready", nb.age_ms(now),
                              "ready" if wx.ready() else "not-ready", wx.age_ms(now), nets)
                 next_status += 10
-            sig, why = self.signal()
+            sig, why, near = self.signal()
             if not sig:
+                if near and time.monotonic() >= next_skip_log:
+                    logging.info("skip: %s", near["reason"])
+                    self.emit({"event": "skip", **{
+                        k: (rb.plain(v) if isinstance(v, Decimal) else v) for k, v in near.items()
+                    }})
+                    next_skip_log = time.monotonic() + 5.0
                 continue
             self.emit({"event": "signal", **{k: (rb.plain(v) if isinstance(v, Decimal) else v)
                                              for k, v in sig.items()}})
@@ -1149,7 +1176,9 @@ def parse_args(argv=None):
     parser.add_argument("--qty-step", type=float, default=1.0)
     parser.add_argument("--deadline-s", type=float, default=1.0)
     parser.add_argument("--slippage", type=float, default=0.001)
-    parser.add_argument("--max-age-ms", type=int, default=1000)
+    parser.add_argument("--max-age-ms", type=int, default=3000,
+                        help="refuse a signal if either book is older than this; these books "
+                             "only push on change, so a few seconds of silence is normal")
     parser.add_argument("--wait-s", type=float, default=1800, help="give up if no signal in this window")
     parser.add_argument("--tape-levels", type=int, default=10,
                         help="levels per side stored on the tape (recorder used 10)")
