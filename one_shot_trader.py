@@ -954,7 +954,30 @@ class OneShot:
             logging.error("%s placement on %s failed: %s", leg, venue.name, exc)
             self.emit({"event": "place_error", "leg": leg, "venue": venue.name, "error": str(exc),
                        "call_ms": round((time.monotonic() - started) * 1000)})
-            return None
+            # A client-side timeout does NOT mean the exchange rejected it: the
+            # request may have been accepted and only the reply lost. Probe for
+            # the order before assuming nothing exists.
+            try:
+                state = venue.normalise(venue.status(client_id))
+                logging.warning("%s %s errored but the order exists (%s) — treating as placed",
+                                leg, venue.name, state.state)
+                self.emit({"event": "place_ambiguous", "leg": leg, "venue": venue.name,
+                           "state": state.as_dict()})
+                return {"ambiguous": True, "state": state.as_dict()}
+            except Exception as probe_exc:
+                # Not confirmed and not found: try to cancel any orphan, then give up.
+                try:
+                    venue.cancel(client_id)
+                    logging.warning("%s %s placement errored; cancel sent for %s",
+                                    leg, venue.name, client_id)
+                    self.emit({"event": "place_error_cancelled", "leg": leg,
+                               "venue": venue.name, "client_id": client_id})
+                except Exception:
+                    logging.error("COULD NOT CONFIRM OR CANCEL %s on %s (%s) — check the "
+                                  "exchange by hand", client_id, venue.name, probe_exc)
+                    self.emit({"event": "place_unknown", "leg": leg, "venue": venue.name,
+                               "client_id": client_id})
+                return None
         self.emit({"event": f"place_{leg}", "venue": venue.name, "price": rb.plain(price),
                    "qty": rb.plain(qty), "client_id": client_id, "raw": ack,
                    "call_ms": round((time.monotonic() - started) * 1000)})
