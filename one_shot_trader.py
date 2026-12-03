@@ -530,6 +530,7 @@ class OneShot:
         self.trace = None
         self.tape = None
         self.run_dir = None
+        self.refusals = 0
         self.result = {"send": [], "polls": [], "fills": [], "cancels": [], "hedge": None}
 
     # ---- trace ------------------------------------------------------
@@ -695,7 +696,9 @@ class OneShot:
         size = (size / step).to_integral_value(rounding=ROUND_DOWN) * step
         cap_size = (cfg.max_notional / buy_price / step).to_integral_value(rounding=ROUND_DOWN) * step
         size = min(size, cap_size)
-        profit = size * net / Decimal(100) if size > 0 else Decimal(0)
+        # Profit must be in USDT: size is in TRX, so multiply by the buy price.
+        # Dividing coin units by 100 overstates profit by 1/price (~3.4x for TRX).
+        profit = size * buy_price * net / Decimal(100) if size > 0 else Decimal(0)
         near = {
             "direction": direction,
             "net_pct": net,
@@ -838,10 +841,18 @@ class OneShot:
         }
         for (venue_name, asset), required in need.items():
             venue = self.venues[venue_name]
-            try:
-                payload = venue.balances()
-            except Exception as exc:
-                return f"balance fetch failed on {venue_name}: {exc}"
+            payload = None
+            for attempt in range(3):
+                try:
+                    payload = venue.balances()
+                    break
+                except Exception as exc:
+                    logging.warning("balance fetch %s failed (%d/3): %s",
+                                    venue_name, attempt + 1, exc)
+                    if attempt < 2:
+                        time.sleep(0.3 * (attempt + 1))
+            if payload is None:
+                return f"balance fetch failed on {venue_name} after 3 attempts"
             have = self._find_balance(payload, asset)
             self.emit({"event": "balance", "venue": venue_name, "asset": asset,
                        "have": rb.plain(have), "need": rb.plain(required), "raw": payload})
@@ -1083,7 +1094,24 @@ class OneShot:
                 logging.info("dry mode: not sending orders")
                 self.result["outcome"] = "dry"
                 return
-            self.result.update(await self.execute(sig))
+
+            result = await self.execute(sig)
+            self.result.update(result)
+            if result.get("outcome") == "refused":
+                # Nothing was sent, so the attempt is not spent: keep waiting.
+                self.refusals += 1
+                logging.warning("refused (%d/%d): %s — still waiting",
+                                self.refusals, cfg.max_refusals, result.get("reason"))
+                self.emit({"event": "refused", "reason": result.get("reason"),
+                           "refusals": self.refusals})
+                if self.tape:
+                    self.tape.nudge("refused", "pre")
+                if self.refusals >= cfg.max_refusals:
+                    logging.error("refused %d times; giving up", self.refusals)
+                    return
+                await asyncio.sleep(cfg.refusal_cooldown)
+                continue
+
             if self.tape:
                 self.tape.nudge("result", "post")
                 self.tape.stop_at = time.monotonic() + cfg.tape_after
@@ -1197,6 +1225,10 @@ def parse_args(argv=None):
                         help="seconds of pre-signal book context kept in memory and flushed")
     parser.add_argument("--tape-after", type=float, default=60,
                         help="keep recording books this many seconds after the trade result")
+    parser.add_argument("--max-refusals", type=int, default=20,
+                        help="give up after this many pre-trade refusals (nothing sent)")
+    parser.add_argument("--refusal-cooldown", type=float, default=10.0,
+                        help="seconds to wait after a refusal before looking again")
     parser.add_argument("--force", action="store_true",
                         help="run even if the previous run ended unbalanced")
     parser.add_argument("--nobitex-fee", type=float, default=0.0013)
