@@ -755,15 +755,23 @@ class OneShot:
     # ---- order helpers ----------------------------------------------
 
     async def await_fill(self, venue, client_id, seconds):
+        """Poll until filled or the deadline. A network error is retried, not raised:
+        crashing while an order may be live is far worse than a late answer."""
         end = time.monotonic() + seconds
-        last = None
+        last = Plain(state="unknown")
         while True:
-            response = await asyncio.to_thread(venue.status, client_id)
-            last = venue.normalise(response)
-            self.emit({"event": "poll", "venue": venue.name, "client_id": client_id,
-                       "state": last.as_dict(), "raw": response})
-            self.result["polls"].append({"venue": venue.name, "state": last.state,
-                                         "filled": rb.plain(last.filled)})
+            try:
+                response = await asyncio.to_thread(venue.status, client_id)
+                last = venue.normalise(response)
+                self.emit({"event": "poll", "venue": venue.name, "client_id": client_id,
+                           "state": last.as_dict(), "raw": response})
+                self.result["polls"].append({"venue": venue.name, "state": last.state,
+                                             "filled": rb.plain(last.filled)})
+            except Exception as exc:
+                logging.warning("%s status poll failed: %s (state stays %s)",
+                                venue.name, exc, last.state)
+                self.emit({"event": "poll_error", "venue": venue.name,
+                           "client_id": client_id, "error": str(exc)})
             if last.filled >= last.qty and last.qty > 0:
                 break
             if time.monotonic() >= end:
@@ -951,8 +959,13 @@ class OneShot:
 
         # Give an in-flight fill time to land before cancelling the remainder.
         sell_state = await self.await_fill(sell_v, sell_id, cfg.deadline_s)
-        if sell_state.qty > 0 and sell_state.filled < sell_state.qty:
+        if sell_state.state == "unknown" or (sell_state.qty > 0 and sell_state.filled < sell_state.qty):
             sell_state = await self.settle(sell_v, sell_id, CANCEL_SETTLE_S)
+        if sell_state.state == "unknown":
+            logging.error("sell order state unknown even after a cancel attempt; "
+                          "check the exchange by hand before the next run")
+            return {"outcome": "no_fill", "error": "sell state unknown after cancel attempt",
+                    "client_id": sell_id}
         filled_sell = sell_state.filled
         if filled_sell <= 0:
             logging.warning("no sell fill; stopping without a buy leg")
@@ -977,8 +990,18 @@ class OneShot:
             self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
                                         "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
             buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
-            if buy_state.qty > 0 and buy_state.filled < buy_state.qty:
+            if buy_state.state == "unknown" or (buy_state.qty > 0 and buy_state.filled < buy_state.qty):
                 buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
+        if buy_state.state == "unknown":
+            # We do not know whether the buy filled. Hedging blind could double the
+            # position, so stop and make the operator reconcile.
+            logging.error("buy order state unknown after cancel attempt; sold %s, bought unknown — "
+                          "reconcile by hand (the next live run will refuse until you do)",
+                          filled_sell)
+            self.emit({"event": "unknown_state", "leg": "buy", "client_id": buy_id})
+            return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
+                    "filled_buy": "unknown", "unhedged_qty": rb.plain(filled_sell),
+                    "error": "buy state unknown; not hedging blind", "client_id": buy_id}
         filled_buy = buy_state.filled
 
         # Cash flows in USDT, accumulated as they happen. Reading PnL from the
