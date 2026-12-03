@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import base64
 import csv
+import email.utils
 import json
 import logging
 import os
@@ -531,6 +532,10 @@ class OneShot:
         self.tape = None
         self.run_dir = None
         self.refusals = 0
+        # Balances are read at startup and refreshed in the background. The signal
+        # path must never wait on two REST calls while a 0.2 s window is open.
+        self.balances = {}
+        self.balances_at = 0.0
         self.result = {"send": [], "polls": [], "fills": [], "cancels": [], "hedge": None}
 
     # ---- trace ------------------------------------------------------
@@ -696,6 +701,16 @@ class OneShot:
         size = (size / step).to_integral_value(rounding=ROUND_DOWN) * step
         cap_size = (cfg.max_notional / buy_price / step).to_integral_value(rounding=ROUND_DOWN) * step
         size = min(size, cap_size)
+        # Cap by what the cache says is funded, so a size we cannot pay for is
+        # never selected. The exchange still enforces this at placement.
+        sell_have = self.cached_balance(sell_venue, cfg.src_asset)
+        if sell_have is not None:
+            affordable = (sell_have / Decimal("1.01") / step).to_integral_value(rounding=ROUND_DOWN) * step
+            size = min(size, affordable)
+        buy_have = self.cached_balance(buy_venue, cfg.dst_asset)
+        if buy_have is not None:
+            affordable = (buy_have / buy_price / Decimal("1.01") / step).to_integral_value(rounding=ROUND_DOWN) * step
+            size = min(size, affordable)
         # Profit must be in USDT: size is in TRX, so multiply by the buy price.
         # Dividing coin units by 100 overstates profit by 1/price (~3.4x for TRX).
         profit = size * buy_price * net / Decimal(100) if size > 0 else Decimal(0)
@@ -830,34 +845,81 @@ class OneShot:
                         return pick(entry)
         return None
 
-    def preflight(self, sig):
-        """Refuse rather than reduce: return a reason string, or None if fine."""
-        if self.cfg.skip_balance_check:
-            logging.warning("balance preflight skipped by flag; verify balances manually")
+    def cached_balance(self, venue, asset):
+        payload = self.balances.get(venue)
+        if payload is None:
             return None
-        need = {
-            (sig["sell_venue"], self.cfg.src_asset): sig["size"] * Decimal("1.01"),
-            (sig["buy_venue"], self.cfg.dst_asset): sig["size"] * sig["buy_price"] * Decimal("1.01"),
-        }
-        for (venue_name, asset), required in need.items():
-            venue = self.venues[venue_name]
-            payload = None
+        return self._find_balance(payload, asset)
+
+    def measure_skew(self):
+        """Seconds the local clock is behind (+) or ahead of (-) the server.
+
+        Nobitex rejects a signature whose timestamp is outside its tolerance, so a
+        drifting clock silently breaks every signed call. Measured from the Date
+        header of a public request.
+        """
+        request = urllib.request.Request(
+            rb.NOBITEX_REST.format(symbol=self.cfg.symbol),
+            headers={"User-Agent": "TraderBot/OneShot-1.0.0"},
+        )
+        with urllib.request.urlopen(request, timeout=20) as response:
+            date = response.headers.get("Date")
+        if not date:
+            return None
+        server = email.utils.parsedate_to_datetime(date).timestamp()
+        return time.time() - server
+
+    async def refresh_balances(self):
+        """Read both wallets. Called at startup and periodically, never at a signal."""
+        ok = True
+        for name, venue in self.venues.items():
+            if not hasattr(venue, "balances") or isinstance(venue, (PaperVenue, FakeVenue)):
+                continue
             for attempt in range(3):
                 try:
-                    payload = venue.balances()
+                    payload = await asyncio.to_thread(venue.balances)
+                    self.balances[name] = payload
+                    logging.info("balances refreshed for %s", name)
                     break
                 except Exception as exc:
-                    logging.warning("balance fetch %s failed (%d/3): %s",
-                                    venue_name, attempt + 1, exc)
+                    logging.warning("balance refresh %s failed (%d/3): %s",
+                                    name, attempt + 1, exc)
                     if attempt < 2:
-                        time.sleep(0.3 * (attempt + 1))
-            if payload is None:
-                return f"balance fetch failed on {venue_name} after 3 attempts"
-            have = self._find_balance(payload, asset)
-            self.emit({"event": "balance", "venue": venue_name, "asset": asset,
-                       "have": rb.plain(have), "need": rb.plain(required), "raw": payload})
+                        await asyncio.sleep(0.3 * (attempt + 1))
+            else:
+                ok = False
+        if ok:
+            self.balances_at = time.monotonic()
+        return ok
+
+    async def balance_loop(self):
+        while True:
+            await asyncio.sleep(self.cfg.balance_refresh)
+            await self.refresh_balances()
+
+    def preflight(self, sig):
+        """Check the cached balances. No network: the window is already open."""
+        cfg = self.cfg
+        if cfg.skip_balance_check:
+            logging.warning("balance preflight skipped by flag; verify balances manually")
+            return None
+        if not self.balances:
+            return "no cached balances (live runs fetch them at startup)"
+        need = {
+            (sig["sell_venue"], cfg.src_asset): sig["size"] * Decimal("1.01"),
+            (sig["buy_venue"], cfg.dst_asset): sig["size"] * sig["buy_price"] * Decimal("1.01"),
+        }
+        age = time.monotonic() - self.balances_at if self.balances_at else None
+        if age is not None and age > cfg.balance_max_age:
+            logging.warning("balance cache is %.0f s old; the exchange will reject an "
+                            "unfunded leg if it has gone stale", age)
+        for (venue_name, asset), required in need.items():
+            have = self.cached_balance(venue_name, asset)
+            self.emit({"event": "balance_cached", "venue": venue_name, "asset": asset,
+                       "have": rb.plain(have), "need": rb.plain(required),
+                       "cache_age_s": round(age, 1) if age is not None else None})
             if have is None:
-                return f"could not read {asset} balance on {venue_name}"
+                return f"no cached {asset} balance for {venue_name}"
             if have < required:
                 return f"{venue_name} {asset} {have} below required {required}"
         return None
@@ -875,7 +937,13 @@ class OneShot:
         size = sig["size"]
 
         sell_id = self.client_id(sig["sell_venue"], "s")
-        ack = await asyncio.to_thread(sell_v.place_limit, "sell", sig["sell_price"], size, sell_id)
+        try:
+            ack = await asyncio.to_thread(sell_v.place_limit, "sell", sig["sell_price"], size, sell_id)
+        except Exception as exc:
+            # Nothing rests yet, so this is a clean abort.
+            logging.error("sell placement rejected: %s", exc)
+            self.emit({"event": "place_error", "leg": "sell", "error": str(exc)})
+            return {"outcome": "no_fill", "error": f"sell placement rejected: {exc}"}
         self.emit({"event": "place_sell", "venue": sig["sell_venue"], "price": rb.plain(sig["sell_price"]),
                    "qty": rb.plain(size), "client_id": sell_id, "raw": ack})
         self.result["send"].append({"leg": "sell", "venue": sig["sell_venue"],
@@ -894,16 +962,23 @@ class OneShot:
         buy_price = sig["buy_price"]
         limit_price = min(buy_price * (1 + cfg.slippage), sig["breakeven_buy"])
         buy_id = self.client_id(sig["buy_venue"], "b")
-        ack = await asyncio.to_thread(buy_v.place_limit, "buy", limit_price, filled_sell, buy_id)
-        self.emit({"event": "place_buy", "venue": sig["buy_venue"], "price": rb.plain(limit_price),
-                   "qty": rb.plain(filled_sell), "client_id": buy_id, "raw": ack,
-                   "breakeven": rb.plain(sig["breakeven_buy"])})
-        self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
-                                    "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
-
-        buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
-        if buy_state.qty > 0 and buy_state.filled < buy_state.qty:
-            buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
+        try:
+            ack = await asyncio.to_thread(buy_v.place_limit, "buy", limit_price, filled_sell, buy_id)
+        except Exception as exc:
+            # The sell may already be filled. Do NOT abort: fall through to the
+            # hedge, which buys back what is now a naked short.
+            logging.error("buy placement rejected (%s); the sell leg is exposed — hedging", exc)
+            self.emit({"event": "place_error", "leg": "buy", "error": str(exc)})
+            buy_state = Plain(state="rejected")
+        else:
+            self.emit({"event": "place_buy", "venue": sig["buy_venue"], "price": rb.plain(limit_price),
+                       "qty": rb.plain(filled_sell), "client_id": buy_id, "raw": ack,
+                       "breakeven": rb.plain(sig["breakeven_buy"])})
+            self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
+                                        "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
+            buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
+            if buy_state.qty > 0 and buy_state.filled < buy_state.qty:
+                buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
         filled_buy = buy_state.filled
 
         # Cash flows in USDT, accumulated as they happen. Reading PnL from the
@@ -953,7 +1028,16 @@ class OneShot:
                 label, venue_name, price = choice
                 venue = self.venues[venue_name]
                 repair_id = self.client_id(venue_name, "h")
-                ack = await asyncio.to_thread(venue.place_limit, "buy", price, short, repair_id)
+                try:
+                    ack = await asyncio.to_thread(venue.place_limit, "buy", price, short, repair_id)
+                except Exception as exc:
+                    logging.error("HEDGE PLACEMENT FAILED (short %s): %s — reconcile by hand",
+                                  short, exc)
+                    self.emit({"event": "hedge_error", "error": str(exc), "short": rb.plain(short)})
+                    self.result["hedge"] = hedge
+                    return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
+                            "filled_buy": rb.plain(filled_buy), "unhedged_qty": rb.plain(short),
+                            "error": f"hedge placement failed: {exc}"}
                 self.emit({"event": "hedge_buy", "where": label, "venue": venue_name,
                            "price": rb.plain(price), "qty": rb.plain(short),
                            "client_id": repair_id, "raw": ack})
@@ -1024,6 +1108,26 @@ class OneShot:
         self.tape = BookTape(self.run_dir / "books.csv", cfg, self.run_id, depth=cfg.tape_levels)
         self.tape.books = self.books  # markers must work before the loop starts
         self.write_config("live" if cfg.live else ("paper" if cfg.paper else "dry"))
+        if cfg.live:
+            skew = None
+            try:
+                skew = await asyncio.to_thread(self.measure_skew)
+            except Exception as exc:
+                logging.warning("could not measure clock skew: %s", exc)
+            if skew is not None:
+                logging.info("clock skew vs Nobitex: %+.1f s", skew)
+                self.emit({"event": "clock_skew", "seconds": round(skew, 1)})
+                if abs(skew) > cfg.max_skew:
+                    raise SystemExit(
+                        f"local clock is {skew:+.0f}s from the server, beyond the {cfg.max_skew:.0f}s "
+                        "tolerance; signed requests will fail. Sync the system clock "
+                        "(Windows: w32tm /resync, or enable automatic time sync) and re-run."
+                    )
+            if not await self.refresh_balances():
+                raise SystemExit(
+                    "could not read balances at startup; refusing to trade. "
+                    "Check the network and re-run."
+                )
         loops = [
             self.socket_loop("nobitex", rb.NOBITEX_WS,
                              [{"id": 2, "subscribe": {"channel": f"public:orderbook-{cfg.symbol}"}}],
@@ -1035,6 +1139,8 @@ class OneShot:
             self.tape.loop(self.books),
             self.detect_and_trade(),
         ]
+        if cfg.live:
+            loops.append(self.balance_loop())
         tasks = [asyncio.create_task(loop) for loop in loops]
         try:
             done, pending = await asyncio.wait(
@@ -1225,6 +1331,13 @@ def parse_args(argv=None):
                         help="seconds of pre-signal book context kept in memory and flushed")
     parser.add_argument("--tape-after", type=float, default=60,
                         help="keep recording books this many seconds after the trade result")
+    parser.add_argument("--max-skew", type=float, default=25.0,
+                        help="refuse to start if the local clock is further than this from the "
+                             "exchange (Nobitex rejects skewed signatures)")
+    parser.add_argument("--balance-refresh", type=float, default=60.0,
+                        help="seconds between background balance refreshes (live mode)")
+    parser.add_argument("--balance-max-age", type=float, default=300.0,
+                        help="warn when the cached balance is older than this")
     parser.add_argument("--max-refusals", type=int, default=20,
                         help="give up after this many pre-trade refusals (nothing sent)")
     parser.add_argument("--refusal-cooldown", type=float, default=10.0,
