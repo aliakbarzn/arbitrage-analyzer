@@ -703,9 +703,6 @@ class OneShot:
             buy_price, buy_qty, sell_price, sell_qty = wx_ask, wx_ask_qty, nb_bid, nb_bid_qty
             net, fee_buy, fee_sell = w2n, fee_wx, fee_nb
 
-        if net < cfg.net_min:
-            return None, f"net {net:+.4f}% below {cfg.net_min}%", None
-
         step = cfg.qty_step
         size = min(buy_qty, sell_qty)
         size = (size / step).to_integral_value(rounding=ROUND_DOWN) * step
@@ -731,6 +728,13 @@ class OneShot:
             "notional_usdt": size * buy_price,
             "profit_usdt": profit,
         }
+        if net < cfg.net_min:
+            # Log the near misses, or a run 3 bp short of the trigger looks dead.
+            net_min = Decimal(str(cfg.net_min))
+            close = cfg.near_margin > 0 and net >= net_min - Decimal(str(cfg.near_margin))
+            reason = (f"net {net:+.4f}% needs {cfg.net_min}% ({net - net_min:+.4f} short), "
+                      f"profit ${profit:.4f} on {size} TRX")
+            return None, "net", ({**near, "reason": reason} if close else None)
         if size <= 0:
             return None, "no size", {**near, "reason": f"net {net:+.4f}% but no size"}
         if profit < cfg.profit_min:
@@ -1451,6 +1455,9 @@ def parse_args(argv=None):
                         choices=["any", "nobitex->wallex", "wallex->nobitex"],
                         help="restrict to the direction the account is funded for; otherwise "
                              "an unfunded window consumes the single attempt and the run ends")
+    parser.add_argument("--near-margin", type=float, default=0.05,
+                        help="log a signal candidate when net is within this many points of "
+                             "--net-min, so close misses are visible")
     parser.add_argument("--net-min", type=float, default=0.10)
     parser.add_argument("--profit-min", type=float, default=0.05)
     parser.add_argument("--max-notional", type=float, default=50.0)
