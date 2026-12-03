@@ -43,6 +43,9 @@ CANCEL_SETTLE_S = 0.3
 # ---------------------------------------------------------------- plumbing
 
 
+ORDER_TIMEOUT = 2.0  # seconds; a hung order call is worse than a failed one
+
+
 def http_json(url, method="GET", payload=None, raw_body=None, headers=None, timeout=20):
     if raw_body is not None:
         data = raw_body.encode()
@@ -101,11 +104,12 @@ class NobitexVenue:
     name = "nobitex"
     BASE = "https://apiv2.nobitex.ir"
 
-    def __init__(self, key, secret, src="trx", dst="usdt"):
+    def __init__(self, key, secret, src="trx", dst="usdt", timeout=ORDER_TIMEOUT):
         self.key = key
         self.secret = secret
         self.src = src
         self.dst = dst
+        self.timeout = timeout
         self._private = None
         # clientOrderId lookups only cover open orders; keep the numeric id so a
         # cancelled order can still be read.
@@ -150,7 +154,8 @@ class NobitexVenue:
             "Nobitex-Timestamp": str(ts),
             "Nobitex-Signature": self._sign(ts, method, path, body),
         }
-        return http_json(self.BASE + path, method, raw_body=body or None, headers=headers)
+        return http_json(self.BASE + path, method, raw_body=body or None, headers=headers,
+                         timeout=self.timeout)
 
     def place_limit(self, side, price, qty, client_id):
         body = {
@@ -213,12 +218,14 @@ class WallexVenue:
     name = "wallex"
     BASE = "https://api.wallex.ir"
 
-    def __init__(self, key, symbol="TRXUSDT"):
+    def __init__(self, key, symbol="TRXUSDT", timeout=ORDER_TIMEOUT):
         self.key = key
         self.symbol = symbol
+        self.timeout = timeout
 
     def _call(self, method, path, payload=None):
-        return http_json(self.BASE + path, method, payload, headers={"X-API-Key": self.key})
+        return http_json(self.BASE + path, method, payload,
+                         headers={"X-API-Key": self.key}, timeout=self.timeout)
 
     def place_limit(self, side, price, qty, client_id):
         body = {
@@ -759,24 +766,25 @@ class OneShot:
         crashing while an order may be live is far worse than a late answer."""
         end = time.monotonic() + seconds
         last = Plain(state="unknown")
-        while True:
+        while time.monotonic() < end:
+            started = time.monotonic()
             try:
                 response = await asyncio.to_thread(venue.status, client_id)
                 last = venue.normalise(response)
                 self.emit({"event": "poll", "venue": venue.name, "client_id": client_id,
-                           "state": last.as_dict(), "raw": response})
+                           "state": last.as_dict(), "raw": response,
+                           "call_ms": round((time.monotonic() - started) * 1000)})
                 self.result["polls"].append({"venue": venue.name, "state": last.state,
                                              "filled": rb.plain(last.filled)})
             except Exception as exc:
                 logging.warning("%s status poll failed: %s (state stays %s)",
                                 venue.name, exc, last.state)
                 self.emit({"event": "poll_error", "venue": venue.name,
-                           "client_id": client_id, "error": str(exc)})
+                           "client_id": client_id, "error": str(exc),
+                           "call_ms": round((time.monotonic() - started) * 1000)})
             if last.filled >= last.qty and last.qty > 0:
                 break
-            if time.monotonic() >= end:
-                break
-            await asyncio.sleep(POLL_S)
+            await asyncio.sleep(max(0.0, min(POLL_S, end - time.monotonic())))
         return last
 
     async def settle(self, venue, client_id, seconds):
@@ -945,6 +953,7 @@ class OneShot:
         size = sig["size"]
 
         sell_id = self.client_id(sig["sell_venue"], "s")
+        started = time.monotonic()
         try:
             ack = await asyncio.to_thread(sell_v.place_limit, "sell", sig["sell_price"], size, sell_id)
         except Exception as exc:
@@ -953,7 +962,8 @@ class OneShot:
             self.emit({"event": "place_error", "leg": "sell", "error": str(exc)})
             return {"outcome": "no_fill", "error": f"sell placement rejected: {exc}"}
         self.emit({"event": "place_sell", "venue": sig["sell_venue"], "price": rb.plain(sig["sell_price"]),
-                   "qty": rb.plain(size), "client_id": sell_id, "raw": ack})
+                   "qty": rb.plain(size), "client_id": sell_id, "raw": ack,
+                   "call_ms": round((time.monotonic() - started) * 1000)})
         self.result["send"].append({"leg": "sell", "venue": sig["sell_venue"],
                                     "price": rb.plain(sig["sell_price"]), "qty": rb.plain(size)})
 
@@ -975,6 +985,7 @@ class OneShot:
         buy_price = sig["buy_price"]
         limit_price = min(buy_price * (1 + cfg.slippage), sig["breakeven_buy"])
         buy_id = self.client_id(sig["buy_venue"], "b")
+        started = time.monotonic()
         try:
             ack = await asyncio.to_thread(buy_v.place_limit, "buy", limit_price, filled_sell, buy_id)
         except Exception as exc:
@@ -986,7 +997,8 @@ class OneShot:
         else:
             self.emit({"event": "place_buy", "venue": sig["buy_venue"], "price": rb.plain(limit_price),
                        "qty": rb.plain(filled_sell), "client_id": buy_id, "raw": ack,
-                       "breakeven": rb.plain(sig["breakeven_buy"])})
+                       "breakeven": rb.plain(sig["breakeven_buy"]),
+                       "call_ms": round((time.monotonic() - started) * 1000)})
             self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
                                         "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
             buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
@@ -1354,6 +1366,9 @@ def parse_args(argv=None):
                         help="seconds of pre-signal book context kept in memory and flushed")
     parser.add_argument("--tape-after", type=float, default=60,
                         help="keep recording books this many seconds after the trade result")
+    parser.add_argument("--request-timeout", type=float, default=2.0,
+                        help="seconds before an order/status HTTP call is abandoned; a hung "
+                             "call blocks the second leg and leaves the first naked")
     parser.add_argument("--max-skew", type=float, default=25.0,
                         help="refuse to start if the local clock is further than this from the "
                              "exchange (Nobitex rejects skewed signatures)")
@@ -1421,8 +1436,9 @@ def main(argv=None):
                 "Trade permission only; never withdrawal."
             )
         venues = {
-            "nobitex": NobitexVenue(key, secret, src="trx", dst="usdt"),
-            "wallex": WallexVenue(wx, cfg.symbol),
+            "nobitex": NobitexVenue(key, secret, src="trx", dst="usdt",
+                                     timeout=cfg.request_timeout),
+            "wallex": WallexVenue(wx, cfg.symbol, timeout=cfg.request_timeout),
         }
         logging.warning("LIVE MODE — exactly one attempt will be made; watch this terminal")
     elif cfg.paper:
