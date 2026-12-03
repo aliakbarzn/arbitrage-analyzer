@@ -272,11 +272,12 @@ class FakeVenue:
 
     name = "fake"
 
-    def __init__(self, side, price, qty, fills):
+    def __init__(self, side, price, qty, fills, reject=False):
         self.side = side
         self.price = price
         self.qty = qty
         self.fills = list(fills)
+        self.reject = reject
         self.placed = []
         self.cancelled = []
         self.filled = Decimal(0)
@@ -285,6 +286,8 @@ class FakeVenue:
         self.bids = price
 
     def place_limit(self, side, price, qty, client_id):
+        if self.reject:
+            raise RuntimeError("HTTP 400 rejected (selftest)")
         self.placed.append({"side": side, "price": rb.plain(price), "qty": rb.plain(qty), "id": client_id})
         take = self.fills.pop(0) if self.fills else Decimal(0)
         self.filled = min(take, qty)
@@ -942,106 +945,144 @@ class OneShot:
 
     # ---- execution ---------------------------------------------------
 
+    async def _place(self, venue, side, price, qty, client_id, leg):
+        """Place one leg. Returns the raw ack, or None if it was rejected."""
+        started = time.monotonic()
+        try:
+            ack = await asyncio.to_thread(venue.place_limit, side, price, qty, client_id)
+        except Exception as exc:
+            logging.error("%s placement on %s failed: %s", leg, venue.name, exc)
+            self.emit({"event": "place_error", "leg": leg, "venue": venue.name, "error": str(exc),
+                       "call_ms": round((time.monotonic() - started) * 1000)})
+            return None
+        self.emit({"event": f"place_{leg}", "venue": venue.name, "price": rb.plain(price),
+                   "qty": rb.plain(qty), "client_id": client_id, "raw": ack,
+                   "call_ms": round((time.monotonic() - started) * 1000)})
+        self.result["send"].append({"leg": leg, "venue": venue.name,
+                                    "price": rb.plain(price), "qty": rb.plain(qty)})
+        return ack
+
+    async def _settle_if_open(self, venue, client_id, state):
+        """Cancel any remainder (or anything unknown), then re-read."""
+        if state.state == "unknown" or (state.qty > 0 and state.filled < state.qty):
+            return await self.settle(venue, client_id, CANCEL_SETTLE_S)
+        return state
+
     async def execute(self, sig):
-        cfg = self.cfg
         reason = self.preflight(sig)
         if reason:
             logging.error("preflight refused: %s", reason)
             return {"outcome": "refused", "reason": reason}
+        if self.cfg.legs == "concurrent":
+            return await self._concurrent(sig)
+        return await self._sequential(sig)
+
+    async def _sequential(self, sig):
+        cfg = self.cfg
         sell_v = self.venues[sig["sell_venue"]]
         buy_v = self.venues[sig["buy_venue"]]
         size = sig["size"]
 
         sell_id = self.client_id(sig["sell_venue"], "s")
-        started = time.monotonic()
-        try:
-            ack = await asyncio.to_thread(sell_v.place_limit, "sell", sig["sell_price"], size, sell_id)
-        except Exception as exc:
+        if await self._place(sell_v, "sell", sig["sell_price"], size, sell_id, "sell") is None:
             # Nothing rests yet, so this is a clean abort.
-            logging.error("sell placement rejected: %s", exc)
-            self.emit({"event": "place_error", "leg": "sell", "error": str(exc)})
-            return {"outcome": "no_fill", "error": f"sell placement rejected: {exc}"}
-        self.emit({"event": "place_sell", "venue": sig["sell_venue"], "price": rb.plain(sig["sell_price"]),
-                   "qty": rb.plain(size), "client_id": sell_id, "raw": ack,
-                   "call_ms": round((time.monotonic() - started) * 1000)})
-        self.result["send"].append({"leg": "sell", "venue": sig["sell_venue"],
-                                    "price": rb.plain(sig["sell_price"]), "qty": rb.plain(size)})
-
-        # Give an in-flight fill time to land before cancelling the remainder.
+            return {"outcome": "no_fill", "error": "sell placement rejected"}
         sell_state = await self.await_fill(sell_v, sell_id, cfg.deadline_s)
-        if sell_state.state == "unknown" or (sell_state.qty > 0 and sell_state.filled < sell_state.qty):
-            sell_state = await self.settle(sell_v, sell_id, CANCEL_SETTLE_S)
+        sell_state = await self._settle_if_open(sell_v, sell_id, sell_state)
         if sell_state.state == "unknown":
             logging.error("sell order state unknown even after a cancel attempt; "
                           "check the exchange by hand before the next run")
             return {"outcome": "no_fill", "error": "sell state unknown after cancel attempt",
                     "client_id": sell_id}
-        filled_sell = sell_state.filled
-        if filled_sell <= 0:
+        if sell_state.filled <= 0:
             logging.warning("no sell fill; stopping without a buy leg")
             return {"outcome": "no_fill", "filled_sell": "0"}
 
-        # Leg 2: buy what actually filled, but only at a price that keeps a profit.
-        buy_price = sig["buy_price"]
-        limit_price = min(buy_price * (1 + cfg.slippage), sig["breakeven_buy"])
+        # The buy is sized to what actually filled, and capped at break-even.
+        limit_price = min(sig["buy_price"] * (1 + cfg.slippage), sig["breakeven_buy"])
         buy_id = self.client_id(sig["buy_venue"], "b")
-        started = time.monotonic()
-        try:
-            ack = await asyncio.to_thread(buy_v.place_limit, "buy", limit_price, filled_sell, buy_id)
-        except Exception as exc:
-            # The sell may already be filled. Do NOT abort: fall through to the
-            # hedge, which buys back what is now a naked short.
-            logging.error("buy placement rejected (%s); the sell leg is exposed — hedging", exc)
-            self.emit({"event": "place_error", "leg": "buy", "error": str(exc)})
+        if await self._place(buy_v, "buy", limit_price, sell_state.filled, buy_id, "buy") is None:
+            # The sell is already filled: hedge it rather than abort.
+            logging.error("buy rejected after the sell filled; hedging the exposure")
             buy_state = Plain(state="rejected")
         else:
-            self.emit({"event": "place_buy", "venue": sig["buy_venue"], "price": rb.plain(limit_price),
-                       "qty": rb.plain(filled_sell), "client_id": buy_id, "raw": ack,
-                       "breakeven": rb.plain(sig["breakeven_buy"]),
-                       "call_ms": round((time.monotonic() - started) * 1000)})
-            self.result["send"].append({"leg": "buy", "venue": sig["buy_venue"],
-                                        "price": rb.plain(limit_price), "qty": rb.plain(filled_sell)})
             buy_state = await self.await_fill(buy_v, buy_id, cfg.deadline_s)
-            if buy_state.state == "unknown" or (buy_state.qty > 0 and buy_state.filled < buy_state.qty):
-                buy_state = await self.settle(buy_v, buy_id, CANCEL_SETTLE_S)
-        if buy_state.state == "unknown":
-            # We do not know whether the buy filled. Hedging blind could double the
-            # position, so stop and make the operator reconcile.
-            logging.error("buy order state unknown after cancel attempt; sold %s, bought unknown — "
-                          "reconcile by hand (the next live run will refuse until you do)",
-                          filled_sell)
-            self.emit({"event": "unknown_state", "leg": "buy", "client_id": buy_id})
-            return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
-                    "filled_buy": "unknown", "unhedged_qty": rb.plain(filled_sell),
-                    "error": "buy state unknown; not hedging blind", "client_id": buy_id}
-        filled_buy = buy_state.filled
+            buy_state = await self._settle_if_open(buy_v, buy_id, buy_state)
+        return await self._finish(sig, sell_state, buy_state)
 
-        # Cash flows in USDT, accumulated as they happen. Reading PnL from the
-        # last status object after a hedge would use the *original* limit price,
-        # not the price the hedge actually paid.
+    async def _concurrent(self, sig):
+        """Both legs in flight at once. Same pre-computed size; reconcile after.
+
+        The point is latency: the first real trade took 19 s between legs because
+        every REST call took 5-11 s. Firing both at once removes that staggered
+        exposure. The cost is that neither leg can be sized to the other's fill,
+        so a partial fill leaves an imbalance for the hedge to close - in either
+        direction.
+        """
+        cfg = self.cfg
+        sell_v = self.venues[sig["sell_venue"]]
+        buy_v = self.venues[sig["buy_venue"]]
+        size = sig["size"]
+        limit_buy = min(sig["buy_price"] * (1 + cfg.slippage), sig["breakeven_buy"])
+        sell_id = self.client_id(sig["sell_venue"], "s")
+        buy_id = self.client_id(sig["buy_venue"], "b")
+
+        sell_ack, buy_ack = await asyncio.gather(
+            self._place(sell_v, "sell", sig["sell_price"], size, sell_id, "sell"),
+            self._place(buy_v, "buy", limit_buy, size, buy_id, "buy"),
+        )
+        if sell_ack is None and buy_ack is None:
+            return {"outcome": "no_fill", "error": "both placements rejected"}
+
+        async def rejected():
+            return Plain(state="rejected")
+
+        sell_state, buy_state = await asyncio.gather(
+            self.await_fill(sell_v, sell_id, cfg.deadline_s) if sell_ack is not None else rejected(),
+            self.await_fill(buy_v, buy_id, cfg.deadline_s) if buy_ack is not None else rejected(),
+        )
+        if sell_ack is not None:
+            sell_state = await self._settle_if_open(sell_v, sell_id, sell_state)
+        if buy_ack is not None:
+            buy_state = await self._settle_if_open(buy_v, buy_id, buy_state)
+
+        if sell_state.state == "unknown" or buy_state.state == "unknown":
+            logging.error("order state unknown after concurrent placement; not hedging blind — "
+                          "reconcile by hand (the next live run will refuse until you do)")
+            self.emit({"event": "unknown_state", "sell": sell_state.state,
+                       "buy": buy_state.state})
+            return {"outcome": "captured_unbalanced",
+                    "filled_sell": rb.plain(sell_state.filled),
+                    "filled_buy": rb.plain(buy_state.filled),
+                    "unhedged_qty": "unknown",
+                    "error": "state unknown; not hedging blind"}
+        return await self._finish(sig, sell_state, buy_state)
+
+    async def _finish(self, sig, sell_state, buy_state):
+        """Reconcile both directions, then report PnL on the matched quantity."""
+        cfg = self.cfg
         fee_b = cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee
         fee_s = cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee
+        filled_sell = sell_state.filled
+        filled_buy = buy_state.filled
+
         cash_in = Decimal(0)
         cash_out = Decimal(0)
-        sold_initial = filled_sell
-        if sell_state.avg_price and sold_initial > 0:
-            cash_in += sold_initial * sell_state.avg_price * (1 - fee_s)
+        if sell_state.avg_price and filled_sell > 0:
+            cash_in += filled_sell * sell_state.avg_price * (1 - fee_s)
         if buy_state.avg_price and filled_buy > 0:
             cash_out += filled_buy * buy_state.avg_price * (1 + fee_b)
 
         hedge = None
         short = filled_sell - filled_buy
+        long_excess = filled_buy - filled_sell
+
         if short > 0:
-            # Covering a short means BUYING the missing quantity back. There are two
-            # places to buy it: the original buy venue at its ask, or the sell venue
-            # at its ask. Compare the all-in buy price on each and take the cheaper.
-            # (The unwind price is an ask, never a bid — buying back is the repair.)
-            buy_book = self.books[sig["buy_venue"]]
-            sell_book = self.books[sig["sell_venue"]]
-            buy_ask = buy_book.asks[0][0] if buy_book.asks else None
-            sell_ask = sell_book.asks[0][0] if sell_book.asks else None
-            fee_b = cfg.nobitex_fee if sig["buy_venue"] == "nobitex" else cfg.wallex_fee
-            fee_s = cfg.nobitex_fee if sig["sell_venue"] == "nobitex" else cfg.wallex_fee
+            # Covering a short means BUYING back. Two venues can sell us that
+            # quantity: the original buy venue or the sell venue, both at their
+            # asks. Take the cheaper all-in price.
+            buy_ask = self.books[sig["buy_venue"]].asks[0][0] if self.books[sig["buy_venue"]].asks else None
+            sell_ask = self.books[sig["sell_venue"]].asks[0][0] if self.books[sig["sell_venue"]].asks else None
             complete_cost = buy_ask * (1 + fee_b) if buy_ask else None
             unwind_cost = sell_ask * (1 + fee_s) if sell_ask else None
             choice = None
@@ -1049,56 +1090,80 @@ class OneShot:
                 choice = ("complete_on_buy_venue", sig["buy_venue"], buy_ask)
             elif unwind_cost is not None:
                 choice = ("unwind_on_sell_venue", sig["sell_venue"], sell_ask)
-            hedge = {
-                "short": rb.plain(short),
-                "buy_venue_ask": rb.plain(buy_ask),
-                "sell_venue_ask": rb.plain(sell_ask),
-                "complete_cost_per_unit": rb.plain(complete_cost),
-                "unwind_cost_per_unit": rb.plain(unwind_cost),
-                "chosen": choice[0] if choice else None,
-                "hedged_qty": "0",
-                "still_short": rb.plain(short),
-            }
+            hedge = {"kind": "short", "qty": rb.plain(short),
+                     "buy_venue_ask": rb.plain(buy_ask), "sell_venue_ask": rb.plain(sell_ask),
+                     "complete_cost_per_unit": rb.plain(complete_cost),
+                     "unwind_cost_per_unit": rb.plain(unwind_cost),
+                     "chosen": choice[0] if choice else None,
+                     "hedged_qty": "0", "still_short": rb.plain(short)}
             if (cfg.live or cfg.paper) and choice:
                 label, venue_name, price = choice
                 venue = self.venues[venue_name]
                 repair_id = self.client_id(venue_name, "h")
-                try:
-                    ack = await asyncio.to_thread(venue.place_limit, "buy", price, short, repair_id)
-                except Exception as exc:
-                    logging.error("HEDGE PLACEMENT FAILED (short %s): %s — reconcile by hand",
-                                  short, exc)
-                    self.emit({"event": "hedge_error", "error": str(exc), "short": rb.plain(short)})
+                if await self._place(venue, "buy", price, short, repair_id, "hedge_buy") is None:
+                    logging.error("HEDGE PLACEMENT FAILED (short %s) — reconcile by hand", short)
                     self.result["hedge"] = hedge
                     return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
                             "filled_buy": rb.plain(filled_buy), "unhedged_qty": rb.plain(short),
-                            "error": f"hedge placement failed: {exc}"}
-                self.emit({"event": "hedge_buy", "where": label, "venue": venue_name,
-                           "price": rb.plain(price), "qty": rb.plain(short),
-                           "client_id": repair_id, "raw": ack})
+                            "error": "hedge placement failed"}
                 repair = await self.await_fill(venue, repair_id, cfg.deadline_s)
-                if repair.qty > 0 and repair.filled < repair.qty:
-                    repair = await self.settle(venue, repair_id, CANCEL_SETTLE_S)
+                repair = await self._settle_if_open(venue, repair_id, repair)
                 covered = min(short, repair.filled)
                 if venue_name == sig["buy_venue"]:
-                    filled_buy += covered  # completes the intended buy
+                    filled_buy += covered
                 else:
-                    filled_sell -= covered  # bought back where we sold: cancels the excess
+                    filled_sell -= covered
                 cash_out += covered * (repair.avg_price or price) * (
-                    1 + (fee_b if venue_name == sig["buy_venue"] else fee_s)
-                )
+                    1 + (fee_b if venue_name == sig["buy_venue"] else fee_s))
                 hedge["hedged_qty"] = rb.plain(covered)
                 hedge["still_short"] = rb.plain(max(Decimal(0), filled_sell - filled_buy))
-                if filled_sell - filled_buy > 0:
-                    logging.error(
-                        "HEDGE INCOMPLETE: still short %s — stop and reconcile by hand",
-                        filled_sell - filled_buy,
-                    )
-        self.emit({"event": "hedge", **hedge} if hedge else {"event": "hedge", "needed": 0})
+
+        elif long_excess > 0:
+            # Concurrent legs can over-buy: sell the excess back where the bid is
+            # best, after fees.
+            buy_bid = self.books[sig["buy_venue"]].bids[0][0] if self.books[sig["buy_venue"]].bids else None
+            sell_bid = self.books[sig["sell_venue"]].bids[0][0] if self.books[sig["sell_venue"]].bids else None
+            proceeds_buy = buy_bid * (1 - fee_b) if buy_bid else None
+            proceeds_sell = sell_bid * (1 - fee_s) if sell_bid else None
+            choice = None
+            if proceeds_buy is not None and (proceeds_sell is None or proceeds_buy >= proceeds_sell):
+                choice = ("sell_excess_on_buy_venue", sig["buy_venue"], buy_bid)
+            elif proceeds_sell is not None:
+                choice = ("sell_excess_on_sell_venue", sig["sell_venue"], sell_bid)
+            hedge = {"kind": "long", "qty": rb.plain(long_excess),
+                     "buy_venue_bid": rb.plain(buy_bid), "sell_venue_bid": rb.plain(sell_bid),
+                     "proceeds_buy_venue": rb.plain(proceeds_buy),
+                     "proceeds_sell_venue": rb.plain(proceeds_sell),
+                     "chosen": choice[0] if choice else None,
+                     "hedged_qty": "0", "still_long": rb.plain(long_excess)}
+            if (cfg.live or cfg.paper) and choice:
+                label, venue_name, price = choice
+                venue = self.venues[venue_name]
+                repair_id = self.client_id(venue_name, "h")
+                if await self._place(venue, "sell", price, long_excess, repair_id, "hedge_sell") is None:
+                    logging.error("HEDGE PLACEMENT FAILED (long %s) — reconcile by hand", long_excess)
+                    self.result["hedge"] = hedge
+                    return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
+                            "filled_buy": rb.plain(filled_buy), "unhedged_qty": "0",
+                            "still_long": rb.plain(long_excess),
+                            "error": "hedge placement failed"}
+                repair = await self.await_fill(venue, repair_id, cfg.deadline_s)
+                repair = await self._settle_if_open(venue, repair_id, repair)
+                covered = min(long_excess, repair.filled)
+                # Selling the excess on the sell venue raises the sold quantity;
+                # selling it back on the buy venue cancels part of the buy.
+                if venue_name == sig["sell_venue"]:
+                    filled_sell += covered
+                else:
+                    filled_buy -= covered
+                cash_in += covered * (repair.avg_price or price) * (
+                    1 - (fee_b if venue_name == sig["buy_venue"] else fee_s))
+                hedge["hedged_qty"] = rb.plain(covered)
+                hedge["still_long"] = rb.plain(max(Decimal(0), filled_buy - filled_sell - covered))
+
+        self.emit({"event": "hedge", **(hedge or {"needed": 0})})
         self.result["hedge"] = hedge
 
-        # PnL only on the matched quantity. An unhedged remainder is exposure, not
-        # profit: reporting proceeds as PnL is how a naked leg hides.
         matched = min(filled_sell, filled_buy)
         realised = cash_in if matched > 0 else None
         spent = cash_out if matched > 0 else None
@@ -1266,31 +1331,27 @@ class OneShot:
 
 
 def selftest():
-    """Exercise the execution state machine offline with scripted fills."""
+    """Exercise both execution paths offline with scripted fills."""
     from types import SimpleNamespace
 
     class Trace:
         def write(self, _): pass
         def flush(self): pass
 
-    cases = [
-        ("both fill", [Decimal(13), Decimal(13)], "captured"),
-        ("partial buy", [Decimal(13), Decimal(10), Decimal(3)], "captured"),
-        ("no sell fill", [Decimal(0)], "no_fill"),
-    ]
-    ok = True
-    for label, fills, expected in cases:
+    def make(legs, sell_fills, buy_fills, reject_sell=False, reject_buy=False):
         cfg = SimpleNamespace(
             symbol="TRXUSDT", nobitex_fee=Decimal("0.0013"), wallex_fee=Decimal("0.0013"),
             deadline_s=0.2, slippage=Decimal("0.001"), live=True, net_min=0.1, profit_min=0.05,
             max_notional=Decimal(50), qty_step=Decimal(1), max_age_ms=1000, wait_s=1,
             src_asset="trx", dst_asset="usdt", skip_balance_check=True,
+            legs=legs, direction="any", balance_refresh=60.0, balance_max_age=300.0,
+            max_skew=25.0, request_timeout=2.0,
         )
-        sell = FakeVenue("sell", Decimal("0.30205"), Decimal(13), [fills[0]])
-        buy = FakeVenue("buy", Decimal("0.29853"), Decimal(13), fills[1:] or [Decimal(0)])
+        sell = FakeVenue("wallex", Decimal("0.30205"), Decimal(13), sell_fills, reject=reject_sell)
+        buy = FakeVenue("nobitex", Decimal("0.29853"), Decimal(13), buy_fills, reject=reject_buy)
         shot = OneShot(cfg, venues={"wallex": sell, "nobitex": buy})
         shot.trace = Trace()
-        # Live-ish books so the hedge branch can price both repairs.
+        # Live-ish books so both hedge directions can be priced.
         shot.books["wallex"].bids = [(Decimal("0.30205"), Decimal(20))]
         shot.books["wallex"].asks = [(Decimal("0.30429"), Decimal(20))]
         shot.books["nobitex"].bids = [(Decimal("0.29744"), Decimal(20))]
@@ -1299,12 +1360,26 @@ def selftest():
                "buy_price": Decimal("0.29853"), "sell_price": Decimal("0.30205"), "size": Decimal(13),
                "notional_usdt": Decimal("3.88"), "net_pct": Decimal("0.9379"),
                "profit_usdt": Decimal("0.122"), "breakeven_buy": Decimal("0.3008")}
-        result = asyncio.run(shot.execute(sig))
+        return asyncio.run(shot.execute(sig))
+
+    cases = [
+        ("sequential: both fill", "sequential", [Decimal(13)], [Decimal(13)], False, False, "captured"),
+        ("sequential: partial buy", "sequential", [Decimal(13)], [Decimal(10), Decimal(3)], False, False, "captured"),
+        ("sequential: no sell fill", "sequential", [Decimal(0)], [Decimal(0)], False, False, "no_fill"),
+        ("concurrent: both fill", "concurrent", [Decimal(13)], [Decimal(13)], False, False, "captured"),
+        ("concurrent: sell short, long hedge", "concurrent", [Decimal(8), Decimal(5)], [Decimal(13)],
+         False, False, "captured"),
+        ("concurrent: buy rejected, hedge fails", "concurrent", [Decimal(13)], [Decimal(0)],
+         False, True, "captured_unbalanced"),
+    ]
+    ok = True
+    for label, legs, sell_fills, buy_fills, rs, rb_, expected in cases:
+        result = make(legs, sell_fills, buy_fills, rs, rb_)
         good = result["outcome"] == expected
         ok = ok and good
         print(f"  {'PASS' if good else 'FAIL'} {label}: outcome={result['outcome']} "
               f"sell={result.get('filled_sell')} buy={result.get('filled_buy')} "
-              f"hedge={'yes' if result.get('hedge') else 'no'}")
+              f"hedge={result.get('hedge', {}).get('chosen') if result.get('hedge') else 'none'}")
     print("selftest", "passed" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -1342,6 +1417,9 @@ def parse_args(argv=None):
     parser.add_argument("--dst-asset", default="usdt", help="quote asset held on the buy venue")
     parser.add_argument("--skip-balance-check", action="store_true",
                         help="only for the first attended run if the wallet schema is unverified")
+    parser.add_argument("--legs", default="concurrent", choices=["concurrent", "sequential"],
+                        help="concurrent fires both legs at once (default); sequential waits for "
+                             "the sell fill before sizing the buy")
     parser.add_argument("--live", action="store_true", help="actually send orders (requires keys)")
     parser.add_argument("--paper", action="store_true",
                         help="simulate fills against the live book: same state machine, no orders")
