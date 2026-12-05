@@ -220,6 +220,9 @@ class Recorder:
         self.rows = 0
         self.skipped = 0
         self.crossed = 0
+        self.filtered = 0
+        self.was_above = False
+        self.last_heartbeat = 0.0
         self.fatal = None
         self.tasks = []
         self.started = time.monotonic()
@@ -478,7 +481,7 @@ class Recorder:
 
     # ---- writing -------------------------------------------------------
 
-    def row(self, local, trigger):
+    def row(self, local, trigger, slim=False):
         nobitex = self.books["nobitex"]
         wallex = self.books["wallex"]
         fee_nb, fee_wx = self.cfg.nobitex_fee, self.cfg.wallex_fee
@@ -502,9 +505,15 @@ class Recorder:
         sell_best, sell_qty = best_level(sell_book.bids)
         best_qty = min(buy_qty, sell_qty) if buy_qty and sell_qty else Decimal(0)
 
-        prof_qty, prof_notional, profit = depth_walk(
-            buy_book, sell_book, buy_fee, sell_fee, self.cfg.levels
-        )
+        if slim:
+            # Heartbeat rows carry the nets and ages only: they exist to prove the
+            # recorder is alive and to give the day a denominator, not to be read
+            # for depth.
+            prof_qty = prof_notional = profit = None
+        else:
+            prof_qty, prof_notional, profit = depth_walk(
+                buy_book, sell_book, buy_fee, sell_fee, self.cfg.levels
+            )
         crossed = nobitex.crossed() or wallex.crossed()
 
         out = {
@@ -518,10 +527,10 @@ class Recorder:
             "wallex_recv_ms": plain(wallex.recv_ms() or None),
             "nobitex_levels": len(nobitex.bids) + len(nobitex.asks),
             "wallex_levels": len(wallex.bids) + len(wallex.asks),
-            "nobitex_bids": encode_levels(nobitex.bids, self.cfg.levels),
-            "nobitex_asks": encode_levels(nobitex.asks, self.cfg.levels),
-            "wallex_bids": encode_levels(wallex.bids, self.cfg.levels),
-            "wallex_asks": encode_levels(wallex.asks, self.cfg.levels),
+            "nobitex_bids": "" if slim else encode_levels(nobitex.bids, self.cfg.levels),
+            "nobitex_asks": "" if slim else encode_levels(nobitex.asks, self.cfg.levels),
+            "wallex_bids": "" if slim else encode_levels(wallex.bids, self.cfg.levels),
+            "wallex_asks": "" if slim else encode_levels(wallex.asks, self.cfg.levels),
             "net_pct_nobitex_to_wallex": plain(nb_to_wx),
             "net_pct_wallex_to_nobitex": plain(wx_to_nb),
             "best_dir": best_dir,
@@ -533,7 +542,7 @@ class Recorder:
             "crossed": int(crossed),
         }
         for clip in self.cfg.clip:
-            value = clip_net(
+            value = None if slim else clip_net(
                 buy_book, sell_book, Decimal(clip), buy_fee, sell_fee, self.cfg.levels
             )
             out[f"net_pct_clip_{clip}"] = plain(value)
@@ -542,9 +551,10 @@ class Recorder:
     async def writer_loop(self):
         cfg = self.cfg
         next_report = time.monotonic() + 30
+        self.last_heartbeat = time.monotonic()
         while True:
             try:
-                await asyncio.wait_for(self.event.wait(), timeout=cfg.heartbeat)
+                await asyncio.wait_for(self.event.wait(), timeout=min(cfg.heartbeat, 5.0))
                 trigger = self.last_trigger
                 self.event.clear()
                 elapsed = time.monotonic() - self.last_write
@@ -553,25 +563,53 @@ class Recorder:
                     trigger = self.last_trigger
                     self.event.clear()
             except asyncio.TimeoutError:
-                trigger = "heartbeat"
+                # Just a liveness tick: the periodic heartbeat below decides
+                # whether a slim row is due, independently of event flow.
+                trigger = None
                 self.event.clear()
 
             local = now_ms()
             nobitex, wallex = self.books["nobitex"], self.books["wallex"]
             if not (nobitex.ready() and wallex.ready()):
                 self.skipped += 1
-            else:
+            elif trigger is not None:
                 row = self.row(local, trigger)
                 if row["crossed"]:
                     self.crossed += 1
-                self.sink.write(row)
-                self.rows += 1
+
+                max_net = None
+                try:
+                    max_net = max(Decimal(row["net_pct_nobitex_to_wallex"]),
+                                  Decimal(row["net_pct_wallex_to_nobitex"]))
+                except Exception:
+                    pass
+                threshold = None if cfg.only_above is None else Decimal(str(cfg.only_above))
+                above = max_net is not None and (threshold is None or max_net > threshold)
+
+                # With --only-above, full rows are written only while a window is
+                # forming or open. One extra row is written on each crossing, so
+                # the window's start and end are exact, not heartbeat-rounded.
+                if threshold is None or above or self.was_above:
+                    self.sink.write(row)
+                    self.rows += 1
+                    self.was_above = above
+                else:
+                    self.filtered += 1
+                    self.was_above = False
                 self.last_write = time.monotonic()
+
+            # Slim heartbeat: nets and ages only. Written on wall time, so a busy
+            # market cannot suppress it and a quiet one cannot look like an outage.
+            if time.monotonic() - self.last_heartbeat >= cfg.heartbeat:
+                if nobitex.ready() and wallex.ready():
+                    self.sink.write(self.row(local, "heartbeat", slim=True))
+                    self.rows += 1
+                self.last_heartbeat = time.monotonic()
 
             if time.monotonic() >= next_report:
                 logging.info(
-                    "rows=%d skipped_down=%d crossed=%d file=%s",
-                    self.rows, self.skipped, self.crossed, self.sink.path.name,
+                    "rows=%d filtered=%d skipped_down=%d crossed=%d file=%s",
+                    self.rows, self.filtered, self.skipped, self.crossed, self.sink.path.name,
                 )
                 next_report += 30
 
@@ -692,7 +730,12 @@ def parse_args(argv=None):
     parser.add_argument("--levels", type=int, default=10,
                         help="depth levels stored per side (default 10; every derived "
                              "column is computed from exactly this depth)")
-    parser.add_argument("--heartbeat", type=float, default=5.0, help="seconds between idle snapshots")
+    parser.add_argument("--heartbeat", type=float, default=10.0,
+                        help="seconds between slim idle rows (nets only, no depth)")
+    parser.add_argument("--only-above", type=float, default=None,
+                        help="write full rows only while max(nb->wx, wx->nb) net is above "
+                             "this percent (e.g. -1); crossings are always recorded. "
+                             "Heartbeats are still written, without depth")
     parser.add_argument("--min-interval-ms", type=int, default=20,
                         help="coalesce writes to at most one per this many ms (default 20 = 50/s)")
     parser.add_argument("--nobitex-fee", type=float, default=0.0013)
