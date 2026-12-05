@@ -583,13 +583,16 @@ class Recorder:
                                   Decimal(row["net_pct_wallex_to_nobitex"]))
                 except Exception:
                     pass
-                threshold = None if cfg.only_above is None else Decimal(str(cfg.only_above))
-                above = max_net is not None and (threshold is None or max_net > threshold)
+                above = max_net is not None and qualifies(
+                    Decimal(row["net_pct_nobitex_to_wallex"]),
+                    Decimal(row["net_pct_wallex_to_nobitex"]),
+                    cfg.only_above,
+                )
 
                 # With --only-above, full rows are written only while a window is
                 # forming or open. One extra row is written on each crossing, so
                 # the window's start and end are exact, not heartbeat-rounded.
-                if threshold is None or above or self.was_above:
+                if cfg.only_above is None or above or self.was_above:
                     self.sink.write(row)
                     self.rows += 1
                     self.was_above = above
@@ -671,6 +674,17 @@ class Recorder:
             raise SystemExit(f"fatal: {self.fatal}")
 
 
+def qualifies(nb_to_wx, wx_to_nb, threshold):
+    """True if EITHER direction's net exceeds the threshold.
+
+    max(a, b) > N is exactly "a > N or b > N": one good direction is enough.
+    A row is skipped only when both are at or below the floor.
+    """
+    if threshold is None:
+        return True
+    return max(nb_to_wx, wx_to_nb) > Decimal(str(threshold))
+
+
 class DailyCsv:
     """Append rows to data/v2/<SYMBOL>_books_<YYYY-MM-DD>.csv, rotating at UTC midnight."""
 
@@ -733,9 +747,9 @@ def parse_args(argv=None):
     parser.add_argument("--heartbeat", type=float, default=10.0,
                         help="seconds between slim idle rows (nets only, no depth)")
     parser.add_argument("--only-above", type=float, default=None,
-                        help="write full rows only while max(nb->wx, wx->nb) net is above "
-                             "this percent (e.g. -1); crossings are always recorded. "
-                             "Heartbeats are still written, without depth")
+                        help="write full rows while EITHER direction's net is above this percent "
+                             "(nb->wx OR wx->nb; only both-below is filtered). Crossings are always "
+                             "recorded; heartbeats are written regardless, without depth")
     parser.add_argument("--min-interval-ms", type=int, default=20,
                         help="coalesce writes to at most one per this many ms (default 20 = 50/s)")
     parser.add_argument("--nobitex-fee", type=float, default=0.0013)
