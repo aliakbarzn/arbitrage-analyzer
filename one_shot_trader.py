@@ -1422,9 +1422,12 @@ def load_env_files():
     script, and bot/.env. Returns the paths it actually read.
     """
     used = []
+    seen = set()
     for candidate in (Path.cwd() / ".env", ROOT / ".env", ROOT / "bot" / ".env"):
-        if not candidate.exists():
+        resolved = candidate.resolve()
+        if resolved in seen or not candidate.exists():
             continue
+        seen.add(resolved)
         try:
             for line in candidate.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
