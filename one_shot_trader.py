@@ -1193,7 +1193,7 @@ class OneShot:
                     logging.error("HEDGE PLACEMENT FAILED (long %s) — reconcile by hand", long_excess)
                     self.result["hedge"] = hedge
                     return {"outcome": "captured_unbalanced", "filled_sell": rb.plain(filled_sell),
-                            "filled_buy": rb.plain(filled_buy), "unhedged_qty": "0",
+                            "filled_buy": rb.plain(filled_buy), "unhedged_qty": rb.plain(long_excess),
                             "still_long": rb.plain(long_excess),
                             "error": "hedge placement failed"}
                 repair = await self.await_fill(venue, repair_id, cfg.deadline_s)
@@ -1214,22 +1214,35 @@ class OneShot:
         self.result["hedge"] = hedge
 
         matched = min(filled_sell, filled_buy)
-        realised = cash_in if matched > 0 else None
-        spent = cash_out if matched > 0 else None
-        pnl = (cash_in - cash_out) if matched > 0 else None
         balanced = filled_sell == filled_buy
+        if balanced:
+            # Includes the flat case: a one-leg fill fully unwound by the hedge
+            # leaves 0/0, but the buy and hedge cash flows are real and must be
+            # booked. The old code called that "captured" with pnl None.
+            realised = cash_in if cash_in > 0 else None
+            spent = cash_out if cash_out > 0 else None
+            pnl = (cash_in - cash_out) if (cash_in > 0 or cash_out > 0) else None
+            if filled_sell == 0:
+                outcome = "unwound" if pnl is not None else "no_fill"
+            else:
+                outcome = "captured"
+        else:
+            realised = cash_in if matched > 0 else None
+            spent = cash_out if matched > 0 else None
+            pnl = (cash_in - cash_out) if matched > 0 else None
+            outcome = "captured_unbalanced"
         if not balanced:
             logging.error("legs unbalanced: sold %s, bought %s", filled_sell, filled_buy)
         return {
-            "outcome": "captured" if balanced else "captured_unbalanced",
+            "outcome": outcome,
             "filled_sell": rb.plain(filled_sell),
             "filled_buy": rb.plain(filled_buy),
             "matched_qty": rb.plain(matched),
             "realised_usdt": rb.plain(realised),
             "spent_usdt": rb.plain(spent),
             "pnl_usdt": rb.plain(pnl),
-            "pnl_basis": "cash flows: sell proceeds minus all buy-side costs including hedge",
-            "unhedged_qty": rb.plain(max(Decimal(0), filled_sell - filled_buy)),
+            "pnl_basis": "cash flows: all sell proceeds minus all buy costs including hedge",
+            "unhedged_qty": rb.plain(abs(filled_sell - filled_buy)),
             "hedge": hedge,
         }
 
