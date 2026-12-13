@@ -25,6 +25,7 @@ import json
 import logging
 import os
 import time
+import urllib.error
 import urllib.request
 from collections import deque
 from decimal import Decimal, ROUND_DOWN
@@ -59,8 +60,16 @@ def http_json(url, method="GET", payload=None, raw_body=None, headers=None, time
         method=method,
         headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode())
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {body[:500]}") from exc
 
 
 def dec(value, default=None):
@@ -1004,6 +1013,18 @@ class OneShot:
             return await self._concurrent(sig)
         return await self._sequential(sig)
 
+    def buy_limit_price(self, sig):
+        """Price for the buy leg.
+
+        A profitable trade is capped at break-even. A negative-net rebalancer
+        must be allowed to lose up to its floor: its break-even price is below
+        the ask, so a limit at that price is not marketable and Wallex rejects
+        it with HTTP 422. For a loss-making rebalancer, use the measured ask.
+        """
+        if sig.get("net_pct", Decimal(0)) < 0:
+            return sig["buy_price"]
+        return min(sig["buy_price"] * (1 + self.cfg.slippage), sig["breakeven_buy"])
+
     async def _sequential(self, sig):
         cfg = self.cfg
         sell_v = self.venues[sig["sell_venue"]]
@@ -1025,8 +1046,9 @@ class OneShot:
             logging.warning("no sell fill; stopping without a buy leg")
             return {"outcome": "no_fill", "filled_sell": "0"}
 
-        # The buy is sized to what actually filled, and capped at break-even.
-        limit_price = min(sig["buy_price"] * (1 + cfg.slippage), sig["breakeven_buy"])
+        # The buy is sized to what actually filled, and capped at break-even
+        # (or priced at the ask when the rebalancer is allowed to lose).
+        limit_price = self.buy_limit_price(sig)
         buy_id = self.client_id(sig["buy_venue"], "b")
         if await self._place(buy_v, "buy", limit_price, sell_state.filled, buy_id, "buy") is None:
             # The sell is already filled: hedge it rather than abort.
@@ -1050,7 +1072,7 @@ class OneShot:
         sell_v = self.venues[sig["sell_venue"]]
         buy_v = self.venues[sig["buy_venue"]]
         size = sig["size"]
-        limit_buy = min(sig["buy_price"] * (1 + cfg.slippage), sig["breakeven_buy"])
+        limit_buy = self.buy_limit_price(sig)
         sell_id = self.client_id(sig["sell_venue"], "s")
         buy_id = self.client_id(sig["buy_venue"], "b")
 
