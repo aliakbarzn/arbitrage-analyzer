@@ -172,6 +172,35 @@ def cmd_range(args):
     return 0
 
 
+def cmd_rows(args):
+    path = pick_file(args.dir, args.date)
+    if not path:
+        print("no file for", args.date)
+        return 1
+    rows = load(path)
+    low = parse_hms(args.time_from, args.date) if args.time_from else ts(rows[0])
+    high = parse_hms(args.time_to, args.date) if args.time_to else ts(rows[-1]) + 1
+    selected = [r for r in rows if low <= ts(r) <= high]
+    print(f"{os.path.basename(path)} {args.time_from or 'start'}..{args.time_to or 'end'}:"
+          f" {len(selected)} rows")
+    for r in selected[:args.limit]:
+        ms = ts(r)
+        clock = dt.datetime.fromtimestamp(ms / 1000).strftime("%H:%M:%S")
+        fwd = num(r, FWD)
+        rev = num(r, REV)
+        fwd_txt = f"{fwd:+.4f}%" if fwd is not None else "-"
+        rev_txt = f"{rev:+.4f}%" if rev is not None else "-"
+        print(f"  {clock}.{ms % 1000:03d} {r.get('trigger', ''):<12}"
+              f" fwd {fwd_txt:>10} rev {rev_txt:>10}"
+              f" best_qty {(r.get('best_qty') or '-'):<10}"
+              f" nb_age {(r.get('nobitex_age_ms') or '-'):<6}"
+              f" wx_age {(r.get('wallex_age_ms') or '-'):<6}"
+              f" crossed {r.get('crossed', '')}")
+    if len(selected) > args.limit:
+        print(f"  ... {len(selected) - args.limit} more rows (raise --limit)")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -197,6 +226,13 @@ def main(argv=None):
     p_rng.add_argument("--fwd", type=float, default=None)
     p_rng.add_argument("--rev", type=float, default=None)
     p_rng.set_defaults(func=cmd_range)
+
+    p_row = sub.add_parser("rows", help="every row inside a time range, with ms and ages")
+    p_row.add_argument("--date", required=True)
+    p_row.add_argument("--from", dest="time_from", default=None)
+    p_row.add_argument("--to", dest="time_to", default=None)
+    p_row.add_argument("--limit", type=int, default=200)
+    p_row.set_defaults(func=cmd_rows)
 
     args = parser.parse_args(argv)
     if not getattr(args, "cmd", None):
