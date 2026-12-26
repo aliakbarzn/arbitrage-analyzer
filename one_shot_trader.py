@@ -178,6 +178,11 @@ class NobitexVenue:
         }
         logging.info("nobitex place %s %s @ %s id=%s", side, qty, price, client_id)
         response = self._call("POST", "/market/orders/add", body)
+        if isinstance(response, dict) and response.get("status") == "failed":
+            raise RuntimeError(
+                f"nobitex order rejected: {response.get('code') or ''} "
+                f"{response.get('message') or response}"
+            )
         order = (response or {}).get("order") or {}
         if order.get("id") is not None:
             self.order_ids[client_id] = order["id"]
@@ -546,6 +551,9 @@ class OneShot:
         self.cfg = cfg
         self.venues = venues or {}
         self.run_id = format(int(time.time()) % 10**6, "06d")
+        # Every order gets a fresh client id (see client_id()); exchanges keep
+        # old orders under their id, so reusing one makes status return a past fill.
+        self.cid_seq = 0
         self.books = {"nobitex": rb.Book("nobitex"), "wallex": rb.Book("wallex")}
         self.trace = None
         self.tape = None
@@ -826,9 +834,14 @@ class OneShot:
         return final
 
     def client_id(self, venue_name, tag):
+        # Unique per placement: a long-lived trader makes many attempts in one
+        # run, and a reused id made Wallex return the Dec-20 fill as a Dec-26
+        # fill (7 TRX "sold" that never traded).
+        self.cid_seq += 1
+        uniq = f"{int(time.time() * 1000)}{self.cid_seq:02d}"
         if venue_name == "wallex":
-            return f"os_{self.run_id}_{tag}"
-        return f"os-{self.run_id}-{tag}"
+            return f"os_{self.run_id}_{uniq}_{tag}"
+        return f"os-{self.run_id}-{uniq}-{tag}"
 
     # ---- balance preflight -------------------------------------------
 
@@ -972,6 +985,10 @@ class OneShot:
             # the order before assuming nothing exists.
             try:
                 state = venue.normalise(venue.status(client_id))
+                if state.qty and state.qty != Decimal(str(qty)):
+                    raise RuntimeError(
+                        f"order {client_id} has qty {state.qty}, expected {qty}; stale order?"
+                    )
                 logging.warning("%s %s errored but the order exists (%s) — treating as placed",
                                 leg, venue.name, state.state)
                 self.emit({"event": "place_ambiguous", "leg": leg, "venue": venue.name,
@@ -1227,9 +1244,13 @@ class OneShot:
             else:
                 outcome = "captured"
         else:
-            realised = cash_in if matched > 0 else None
-            spent = cash_out if matched > 0 else None
-            pnl = (cash_in - cash_out) if matched > 0 else None
+            # Only the matched quantity is a closed round trip; the unhedged
+            # remainder is an open position and its sale proceeds are not profit.
+            realised = (matched * sell_state.avg_price * (1 - fee_s)
+                        if matched > 0 and sell_state.avg_price else None)
+            spent = (matched * buy_state.avg_price * (1 + fee_b)
+                     if matched > 0 and buy_state.avg_price else None)
+            pnl = (realised - spent) if (realised is not None and spent is not None) else None
             outcome = "captured_unbalanced"
         if not balanced:
             logging.error("legs unbalanced: sold %s, bought %s", filled_sell, filled_buy)
